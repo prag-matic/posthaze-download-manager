@@ -7,7 +7,7 @@ license.workspace = true
 [dependencies]
 base64 = "0.22"
 bytes.workspace = true
-chronophoto-ui = { path = "../chronophoto-ui" }
+chronophoto-ui = { git = "https://github.com/prag-matic/chronophoto-ui.git", tag = "v0.1.0" }
 ed25519-dalek = "2"
 futures-util.workspace = true
 gpui-kit = "0.10.0"
