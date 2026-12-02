@@ -311,7 +311,7 @@ impl PosthazeApp {
                                         .label("Settings")
                                         .tooltip("Engine Settings")
                                         .tone(GridTone::Chrome)
-                                        .border(CellBorder::Right)
+                                        .border(CellBorder::End)
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.open_settings_window(
                                                 crate::settings_modal::SettingsTab::General,

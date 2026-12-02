@@ -315,7 +315,7 @@ where
                                 .icon(IconName::X)
                                 .label("Cancel")
                                 .tone(GridTone::Chrome)
-                                .border(CellBorder::Left)
+                                .border(CellBorder::Start)
                                 .on_click(move |_, window, cx| on_close(window, cx)),
                         ),
                 ),
@@ -407,7 +407,7 @@ where
                                     .icon(IconName::Clipboard)
                                     .label("Edit URL")
                                     .tone(GridTone::Chrome)
-                                    .border(CellBorder::Left)
+                                    .border(CellBorder::Start)
                                     .on_click(move |_, window, cx| {
                                         on_edit_url(url_edit.clone(), window, cx);
                                     }),
@@ -417,7 +417,7 @@ where
                                     .icon(IconName::X)
                                     .label("CLOSE")
                                     .tone(GridTone::Chrome)
-                                    .border(CellBorder::Left)
+                                    .border(CellBorder::Start)
                                     .on_click(move |_, window, cx| on_close(window, cx)),
                             )
                             .child(
@@ -425,7 +425,7 @@ where
                                     .icon(IconName::RefreshCw)
                                     .label("RETRY")
                                     .tone(GridTone::Primary)
-                                    .border(CellBorder::Left)
+                                    .border(CellBorder::Start)
                                     .on_click(move |_, window, cx| {
                                         on_retry(
                                             url_retry.clone(),
@@ -723,7 +723,7 @@ where
                                                         })
                                                         .tooltip("Choose default or recent save folder")
                                                         .tone(GridTone::Chrome)
-                                                        .border(CellBorder::Left)
+                                                        .border(CellBorder::Start)
                                                         .compact(true)
                                                         .on_click(move |_, window, cx| {
                                                             on_toggle_dir_dropdown(window, cx)
@@ -734,7 +734,7 @@ where
                                                         .icon(IconName::FolderOpen)
                                                         .tooltip("Choose another save folder")
                                                         .tone(GridTone::Chrome)
-                                                        .border(CellBorder::Left)
+                                                        .border(CellBorder::Start)
                                                         .compact(true)
                                                         .on_click(move |_, window, cx| {
                                                             on_browse_dir(window, cx)
@@ -956,7 +956,7 @@ where
                                                         .icon(IconName::Minus)
                                                         .tooltip("Decrease workers")
                                                         .tone(GridTone::Chrome)
-                                                        .border(CellBorder::Right)
+                                                        .border(CellBorder::End)
                                                         .compact(true)
                                                         .on_click(move |_, window, cx| {
                                                             dec(-1, window, cx)
@@ -978,7 +978,7 @@ where
                                                         .icon(IconName::Plus)
                                                         .tooltip("Increase workers")
                                                         .tone(GridTone::Chrome)
-                                                        .border(CellBorder::Left)
+                                                        .border(CellBorder::Start)
                                                         .compact(true)
                                                         .on_click(move |_, window, cx| {
                                                             on_worker_delta(1, window, cx)
@@ -990,7 +990,7 @@ where
                             .child(
                                 div()
                                     .child(
-                                        GridProgressTrack::new()
+                                        GridProgressTrack::new("probe-segments-track")
                                             .height(px(8.0))
                                             .border_color(chrome_border)
                                             .children((0..segment_count).map(|idx| {
@@ -1063,7 +1063,7 @@ where
                                 .icon(IconName::X)
                                 .label("Cancel")
                                 .tone(GridTone::Chrome)
-                                .border(CellBorder::Left)
+                                .border(CellBorder::Start)
                                 .on_click(move |_, window, cx| on_close(window, cx)),
                         )
                         .when(show_add_paused, |el| {
@@ -1075,7 +1075,7 @@ where
                                         "Save to list in Paused state without starting transfer",
                                     )
                                     .tone(GridTone::Chrome)
-                                    .border(CellBorder::Left)
+                                    .border(CellBorder::Start)
                                     .on_click(move |_, window, cx| confirm_queue(false, window, cx)),
                             )
                         })
@@ -1084,7 +1084,7 @@ where
                                 .icon(IconName::Download)
                                 .label("DOWNLOAD NOW")
                                 .tone(GridTone::Primary)
-                                .border(CellBorder::Left)
+                                .border(CellBorder::Start)
                                 .on_click(move |_, window, cx| confirm_now(true, window, cx)),
                         ),
                 )
@@ -1155,7 +1155,7 @@ where
                         .icon(IconName::X)
                         .label("CANCEL")
                         .tone(GridTone::Chrome)
-                        .border(CellBorder::Left)
+                        .border(CellBorder::Start)
                         .on_click(move |_, window, cx| on_cancel(window, cx)),
                 )
                 .child(
@@ -1163,7 +1163,7 @@ where
                         .icon(IconName::FolderOpen)
                         .label("Move File")
                         .tone(GridTone::Primary)
-                        .border(CellBorder::Left)
+                        .border(CellBorder::Start)
                         .on_click(move |_, window, cx| on_confirm(window, cx)),
                 );
             ModalPlate::new(px(520.0))
@@ -1206,7 +1206,7 @@ where
                                             })
                                             .tooltip("Choose default or recent save folder")
                                             .tone(GridTone::Chrome)
-                                            .border(CellBorder::Left)
+                                            .border(CellBorder::Start)
                                             .compact(true)
                                             .on_click(move |_, window, cx| {
                                                 on_toggle_move_dropdown(window, cx)
@@ -1217,7 +1217,7 @@ where
                                             .icon(IconName::FolderOpen)
                                             .tooltip("Choose another save folder")
                                             .tone(GridTone::Chrome)
-                                            .border(CellBorder::Left)
+                                            .border(CellBorder::Start)
                                             .compact(true)
                                             .on_click(move |_, window, cx| {
                                                 on_browse_move_dir(window, cx)
@@ -1308,7 +1308,7 @@ where
                             .icon(IconName::Copy)
                             .label("COPY")
                             .tone(GridTone::Chrome)
-                            .border(CellBorder::Left)
+                            .border(CellBorder::Start)
                             .on_click(move |_, window, cx| {
                                 on_copy(label, value_for_copy.clone(), window, cx);
                             }),
@@ -1320,7 +1320,7 @@ where
                     .icon(IconName::Check)
                     .label("CLOSE")
                     .tone(GridTone::Primary)
-                    .border(CellBorder::Left)
+                    .border(CellBorder::Start)
                     .on_click(move |_, window, cx| on_cancel(window, cx)),
             );
             ModalPlate::new(px(580.0))
@@ -1362,7 +1362,7 @@ where
                             .label("PASTE")
                             .tooltip("Paste expected SHA-256 / SHA-512 / MD5 / CRC32 / BLAKE3 hash")
                             .tone(GridTone::Chrome)
-                            .border(CellBorder::Left)
+                            .border(CellBorder::Start)
                             .on_click(move |_, window, cx| on_paste_expected(window, cx))
                             .into_any_element(),
                     ),
@@ -1407,7 +1407,7 @@ where
     };
 
     let _ = chrome_elevated;
-    ModalBackdrop::new(card)
+    ModalBackdrop::new("preflight-modal-backdrop", card)
         .on_close(move |window, cx| on_backdrop_close(window, cx))
         .into_any_element()
 }
@@ -1604,7 +1604,7 @@ where
                 .icon(IconName::X)
                 .label("CANCEL")
                 .tone(GridTone::Chrome)
-                .border(CellBorder::Left)
+                .border(CellBorder::Start)
                 .on_click(move |_, window, cx| on_cancel(window, cx)),
         )
         .when(is_duplicate_ongoing, |footer| {
@@ -1614,7 +1614,7 @@ where
                     .label("SEPARATE COPY")
                     .tooltip("Download a separate copy under an auto-renamed filename")
                     .tone(GridTone::Chrome)
-                    .border(CellBorder::Left)
+                    .border(CellBorder::Start)
                     .on_click(move |_, window, cx| on_alt_confirm(window, cx)),
             )
         })
@@ -1627,7 +1627,7 @@ where
                 })
                 .label(confirm_label)
                 .tone(confirm_tone)
-                .border(CellBorder::Left)
+                .border(CellBorder::Start)
                 .on_click(move |_, window, cx| on_confirm(window, cx)),
         );
 
@@ -1744,7 +1744,7 @@ where
         })
         .footer(footer);
 
-    ModalBackdrop::new(card)
+    ModalBackdrop::new("confirm-modal-backdrop", card)
         .on_close(move |window, cx| on_backdrop_close(window, cx))
         .into_any_element()
 }
@@ -1779,7 +1779,7 @@ where
                 .icon(IconName::X)
                 .label("CANCEL")
                 .tone(GridTone::Chrome)
-                .border(CellBorder::Left)
+                .border(CellBorder::Start)
                 .on_click(move |_, window, cx| on_cancel(window, cx)),
         )
         .child(
@@ -1787,7 +1787,7 @@ where
                 .icon(confirm_icon)
                 .label(confirm_label)
                 .tone(GridTone::Primary)
-                .border(CellBorder::Left)
+                .border(CellBorder::Start)
                 .on_click(move |_, window, cx| on_confirm(window, cx)),
         );
     ModalPlate::new(width)

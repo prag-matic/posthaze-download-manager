@@ -103,7 +103,7 @@ fn main() {
     gpui_kit::application()
         .with_assets(PosthazeAssets)
         .run(move |cx| {
-            gpui_kit::init(cx);
+            chronophoto_ui::init(cx);
             let initial_palette = sync_theme_and_backdrops(
                 &initial_settings.ui_theme,
                 initial_settings.ui_accent_override.as_deref(),
@@ -126,7 +126,7 @@ fn main() {
             let bridge_for_win = bridge.clone();
             let startup_settings = initial_settings.clone();
             gpui_kit::open_window(window_options, cx, move |window, cx| {
-                cx.new(|cx| {
+                let view = cx.new(|cx| {
                     PosthazeApp::new(
                         bridge_for_win,
                         startup_settings,
@@ -134,7 +134,8 @@ fn main() {
                         window,
                         cx,
                     )
-                })
+                });
+                cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
             })
             .expect("failed to open Posthaze window");
 
@@ -2381,15 +2382,14 @@ impl Render for PosthazeApp {
                             .child(self.render_toolbar(profile, cx))
                             .when_some(self.status_banner.clone(), |el, msg| {
                                 el.child(
-                                    AlertBanner::new(msg)
-                                        .id("status-banner")
+                                    AlertBanner::new("status-banner", msg)
                                         .tone(AlertTone::Danger)
                                         .action(
                                             GridCellButton::new("dismiss-status-banner")
                                                 .icon(IconName::X)
                                                 .tooltip("Dismiss")
                                                 .tone(GridTone::Danger)
-                                                .border(CellBorder::Left)
+                                                .border(CellBorder::Start)
                                                 .compact(true)
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.status_banner = None;

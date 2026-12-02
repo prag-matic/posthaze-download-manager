@@ -8,7 +8,9 @@ use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack, GridS
 use chronophoto_ui::components::layout::{GridKvRow, GridSectionHeader};
 use chronophoto_ui::components::navigation::GridNavRow;
 use chronophoto_ui::components::overlays::GridModalFooter;
-use chronophoto_ui::components::shared::{BadgeTone, CellBorder, GridTone, NavRowTone};
+use chronophoto_ui::components::shared::{
+    BadgeTone, CellBorder, ControlSized as _, GridTone, NavRowTone,
+};
 use chronophoto_ui::palette::{
     ACCENT_PRESETS, BUILTIN_THEME_PRESETS, ThemeBadge, ThemeCatalog, ThemePreset,
 };
@@ -1100,7 +1102,7 @@ where
                             .icon(IconName::X)
                             .label("Cancel")
                             .tone(GridTone::Chrome)
-                            .border(CellBorder::Left)
+                            .border(CellBorder::Start)
                             .on_click(move |_, window, cx| on_cancel(window, cx)),
                     )
                     .child(
@@ -1109,7 +1111,7 @@ where
                             .label("Apply")
                             .tooltip("Save settings and keep this window open")
                             .tone(GridTone::Chrome)
-                            .border(CellBorder::Left)
+                            .border(CellBorder::Start)
                             .on_click(move |_, window, cx| on_apply(window, cx)),
                     )
                     .child(
@@ -1117,7 +1119,7 @@ where
                             .icon(IconName::Check)
                             .label("Save settings")
                             .tone(GridTone::Primary)
-                            .border(CellBorder::Left)
+                            .border(CellBorder::Start)
                             .on_click(move |_, window, cx| on_save(window, cx)),
                     ),
             ),
@@ -1418,7 +1420,7 @@ where
     GridCellButton::new(id)
         .label(label)
         .tone(tone)
-        .border(CellBorder::Right)
+        .border(CellBorder::End)
         .compact(true)
         .on_click(move |_, window, cx| on_action(action.clone(), window, cx))
 }
@@ -1433,10 +1435,9 @@ where
     F: Fn(SettingsAction, &mut Window, &mut App) + 'static,
 {
     GridBoxedButton::new(id)
-        .height(px(28.0))
+        .md()
         .label(label)
         .tone(GridTone::Chrome)
-        .compact(true)
         .on_click(move |_, window, cx| on_action(action.clone(), window, cx))
 }
 
@@ -1850,7 +1851,7 @@ where
                             .label("Browse")
                             .tooltip("Choose default download folder")
                             .tone(GridTone::Chrome)
-                            .border(CellBorder::Left)
+                            .border(CellBorder::Start)
                             .on_click(move |_, window, cx| {
                                 browse_action(
                                     SettingsAction::BrowseSaveFolder,
@@ -2008,7 +2009,7 @@ where
                                                 .label("New")
                                                 .tooltip("Create a new custom category")
                                                 .tone(GridTone::Chrome)
-                                                .border(CellBorder::Left)
+                                                .border(CellBorder::Start)
                                                 .compact(true)
                                                 .on_click(move |_, window, cx| {
                                                     new_cat_action(
@@ -2025,7 +2026,7 @@ where
                                                     .label("Delete")
                                                     .tooltip("Delete selected custom category")
                                                     .tone(GridTone::Danger)
-                                                    .border(CellBorder::Left)
+                                                    .border(CellBorder::Start)
                                                     .compact(true)
                                                     .on_click(move |_, window, cx| {
                                                         del_cat_action(
@@ -2041,7 +2042,7 @@ where
                                                 .icon(IconName::RotateCcw)
                                                 .tooltip("Restore default built-in categories")
                                                 .tone(GridTone::Chrome)
-                                                .border(CellBorder::Left)
+                                                .border(CellBorder::Start)
                                                 .compact(true)
                                                 .on_click(move |_, window, cx| {
                                                     reset_cat_action(
@@ -2347,7 +2348,7 @@ where
                                                             .icon(IconName::X)
                                                             .tooltip("Reset to dynamic subfolder")
                                                             .tone(GridTone::Chrome)
-                                                            .border(CellBorder::Left)
+                                                            .border(CellBorder::Start)
                                                             .compact(true)
                                                             .on_click(move |_, window, cx| {
                                                                 cat_clear_action(
@@ -2373,7 +2374,7 @@ where
                                                         .label("Browse")
                                                         .tooltip("Choose directory for this category")
                                                         .tone(GridTone::Chrome)
-                                                        .border(CellBorder::Left)
+                                                        .border(CellBorder::Start)
                                                         .compact(true)
                                                         .on_click(move |_, window, cx| {
                                                             cat_browse_action(
@@ -3035,7 +3036,7 @@ where
                         .gap_2()
                         .child(
                             GridBoxedButton::new("settings-register-host")
-                                .height(px(30.0))
+                                .h(px(30.0))
                                 .icon(IconName::Check)
                                 .label("REGISTER NATIVE HOST")
                                 .tooltip("Write host manifest and register HKCU keys for Chrome, Edge, and Brave")
@@ -3046,7 +3047,7 @@ where
                         )
                         .child(
                             GridBoxedButton::new("settings-refresh-host")
-                                .height(px(30.0))
+                                .h(px(30.0))
                                 .icon(IconName::RefreshCw)
                                 .label("REFRESH STATUS")
                                 .tooltip("Re-check HKCU Native Messaging registration")
@@ -3097,11 +3098,10 @@ where
             "Antivirus Preset",
             "Fill Program Path and Arguments (%path%) with Windows Defender scanner defaults.",
             GridBoxedButton::new("settings-defender-preset")
-                .height(px(28.0))
+                .md()
                 .icon(IconName::ShieldCheck)
                 .label("USE WINDOWS DEFENDER")
                 .tone(GridTone::Chrome)
-                .compact(true)
                 .on_click(move |_, window, cx| {
                     defender_act(SettingsAction::ApplyDefenderPreset, window, cx);
                 }),
@@ -3213,7 +3213,7 @@ where
             .gap_2()
             .child(
                 GridBoxedButton::new("settings-copy-json")
-                    .height(px(30.0))
+                    .h(px(30.0))
                     .icon(IconName::Copy)
                     .label("COPY CONFIG JSON")
                     .tooltip("Copy active settings as formatted JSON")
@@ -3224,7 +3224,7 @@ where
             )
             .child(
                 GridBoxedButton::new("settings-open-logs")
-                    .height(px(30.0))
+                    .h(px(30.0))
                     .icon(IconName::FolderOpen)
                     .label("OPEN LOGS FOLDER")
                     .tooltip("Open the diagnostic logs directory in Windows Explorer")
@@ -3235,7 +3235,7 @@ where
             )
             .child(
                 GridBoxedButton::new("settings-clear-folders")
-                    .height(px(30.0))
+                    .h(px(30.0))
                     .icon(IconName::Trash)
                     .label("CLEAR RECENT FOLDERS")
                     .tooltip("Clear saved destination folder history used by Pre-Flight and Move To")
@@ -3285,7 +3285,7 @@ where
                         )
                         .when_some(progress_pct, |el, pct| {
                             el.child(
-                                GridProgressTrack::new()
+                                GridProgressTrack::new("updater-progress-track")
                                     .height(px(6.0))
                                     .border_color(chrome_border)
                                     .child(
@@ -3306,7 +3306,7 @@ where
                                     let act = on_action.clone();
                                     el.child(
                                         GridBoxedButton::new("settings-check-updates")
-                                            .height(px(30.0))
+                                            .h(px(30.0))
                                             .icon(IconName::RefreshCw)
                                             .label("CHECK NOW")
                                             .tooltip("Check GitHub Releases for a newer version")
@@ -3327,7 +3327,7 @@ where
                                             SharedString::from(format!("INSTALL v{}", info.version));
                                         el.child(
                                             GridBoxedButton::new("settings-install-update")
-                                                .height(px(30.0))
+                                                .h(px(30.0))
                                                 .icon(IconName::Download)
                                                 .label(lbl)
                                                 .tooltip(
@@ -3354,7 +3354,7 @@ where
                                     };
                                     el.child(
                                         GridBoxedButton::new("settings-release-notes")
-                                            .height(px(30.0))
+                                            .h(px(30.0))
                                             .icon(IconName::Globe)
                                             .label(label)
                                             .tooltip("Open release page in default browser")
@@ -3384,7 +3384,7 @@ where
                 "Restore Default Settings",
                 "Reset preferences, proxy, notifications, hooks, and appearance to defaults. Downloads in your queue remain untouched.",
                 GridBoxedButton::new("settings-reset-defaults")
-                    .height(px(30.0))
+                    .h(px(30.0))
                     .icon(IconName::RotateCcw)
                     .label("RESTORE DEFAULTS")
                     .tone(GridTone::Danger)

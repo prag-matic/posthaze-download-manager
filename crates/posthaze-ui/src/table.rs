@@ -7,7 +7,7 @@ use chronophoto_ui::components::actions::{GridBoxedButton, GridCellButton};
 use chronophoto_ui::components::forms::GridInputBox;
 use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack, GridSelectionBar};
 use chronophoto_ui::components::navigation::{GridCheckOptionRow, GridDropdownSurface};
-use chronophoto_ui::components::shared::{BadgeTone, CellBorder, GridTone};
+use chronophoto_ui::components::shared::{BadgeTone, CellBorder, ControlSized as _, GridTone};
 use chronophoto_ui::palette::ThemePalette;
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{TYPE_BODY, TYPE_DISPLAY, TYPE_HEADER, TYPE_MICRO, TYPE_ROW_PRIMARY};
@@ -272,7 +272,7 @@ impl PosthazeApp {
                         .icon(IconName::X)
                         .tooltip("Reset category filter")
                         .tone(GridTone::Surface)
-                        .border(CellBorder::Left)
+                        .border(CellBorder::Start)
                         .compact(true)
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.category_filter = None;
@@ -379,7 +379,7 @@ impl PosthazeApp {
                 label("Pause", Some(ids.len())),
                 "Pause Selected",
                 GridTone::Primary,
-                CellBorder::Right,
+                CellBorder::End,
                 Box::new(cx.listener(move |app, _, _, cx| {
                     for id in &ids {
                         app.pause_download(id.clone(), cx);
@@ -395,7 +395,7 @@ impl PosthazeApp {
                 label("Resume", Some(ids.len())),
                 "Resume Selected",
                 GridTone::Primary,
-                CellBorder::Right,
+                CellBorder::End,
                 Box::new(cx.listener(move |app, _, _, cx| {
                     for id in &ids {
                         app.resume_download(id.clone(), cx);
@@ -411,7 +411,7 @@ impl PosthazeApp {
                 label("Restart", Some(ids.len())),
                 "Restart Fresh",
                 GridTone::Surface,
-                CellBorder::Right,
+                CellBorder::End,
                 Box::new(cx.listener(move |app, _, _, cx| {
                     for id in &ids {
                         app.restart_fresh_download(id.clone(), cx);
@@ -427,7 +427,7 @@ impl PosthazeApp {
                 label("Cancel", Some(ids.len())),
                 "Cancel Selected",
                 GridTone::Surface,
-                CellBorder::Right,
+                CellBorder::End,
                 Box::new(cx.listener(move |app, _, _, cx| {
                     for id in &ids {
                         app.cancel_download(id.clone(), cx);
@@ -449,7 +449,7 @@ impl PosthazeApp {
                     label("Open", None),
                     "Open File",
                     GridTone::Surface,
-                    CellBorder::Right,
+                    CellBorder::End,
                     Box::new(cx.listener(move |app, _, _, cx| {
                         app.open_downloaded_file(open_path.clone(), cx);
                     })),
@@ -460,7 +460,7 @@ impl PosthazeApp {
                     label("Folder", None),
                     "Open Folder",
                     GridTone::Surface,
-                    CellBorder::Right,
+                    CellBorder::End,
                     Box::new(cx.listener(move |app, _, _, cx| {
                         app.open_download_folder(folder_path.clone(), cx);
                     })),
@@ -474,7 +474,7 @@ impl PosthazeApp {
                 None,
                 "Copy URL",
                 GridTone::Surface,
-                CellBorder::Right,
+                CellBorder::End,
                 Box::new(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
                 }),
@@ -487,7 +487,7 @@ impl PosthazeApp {
                 label("Delete", None),
                 "Remove / Recycle Selected (Shift+Click or Shift+Del: Permanent)",
                 GridTone::Danger,
-                CellBorder::Right,
+                CellBorder::End,
                 Box::new(cx.listener(|app, ev: &ClickEvent, _, cx| {
                     app.request_delete_selected_with_mode(ev.modifiers().shift, cx);
                 })),
@@ -572,7 +572,7 @@ impl PosthazeApp {
             .tooltip(tooltip_text)
             .tone(GridTone::Surface)
             .border(if right_border {
-                CellBorder::Right
+                CellBorder::End
             } else {
                 CellBorder::None
             })
@@ -593,7 +593,7 @@ impl PosthazeApp {
             .maybe_label(label)
             .tooltip(tooltip_text)
             .tone(GridTone::SurfaceSubtle)
-            .border(CellBorder::Left)
+            .border(CellBorder::Start)
             .compact(true)
             .on_click(on_click)
             .into_any_element()
@@ -665,7 +665,7 @@ impl PosthazeApp {
                 .when(is_empty_queue, |el| {
                     el.child(
                         GridBoxedButton::new("empty-paste")
-                            .height(px(36.0))
+                            .lg()
                             .icon(IconName::ClipboardPaste)
                             .label("Paste URL & Probe")
                             .tone(GridTone::Primary)
@@ -677,7 +677,7 @@ impl PosthazeApp {
                 .when(!is_empty_queue, |el| {
                     el.child(
                         GridBoxedButton::new("empty-show-all")
-                            .height(px(36.0))
+                            .lg()
                             .icon(IconName::Folder)
                             .label("Show all downloads")
                             .tone(GridTone::Surface)
@@ -1111,7 +1111,11 @@ impl PosthazeApp {
                             ),
                     )
                     .child({
-                        let track = GridProgressTrack::new().height(px(6.0));
+                        let track = GridProgressTrack::new(SharedString::from(format!(
+                            "row-progress-{}",
+                            row.id
+                        )))
+                        .height(px(6.0));
                         let track = if motion_sample.completion_flash > 0.05 {
                             track.border_color(success.opacity(motion_sample.completion_flash))
                         } else if motion_sample.split_flash > 0.05 {

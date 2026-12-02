@@ -113,7 +113,7 @@ impl PreflightWindow {
                 )
             });
             window.activate_window();
-            entity
+            cx.new(|cx| gpui_kit::base::Root::new(entity, window, cx))
         }) {
             let backdrop_failed = handle
                 .update(cx, |_, window, _| {

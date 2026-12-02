@@ -87,7 +87,8 @@ impl SettingsWindow {
             ..TitleBar::window_options()
         };
 
-        let Ok((handle, entity)) = gpui_kit::open_window(options, cx, move |window, cx| {
+        let mut settings_entity: Option<Entity<SettingsWindow>> = None;
+        let Ok((handle, _)) = gpui_kit::open_window(options, cx, |window, cx| {
             let entity = cx.new(|cx| {
                 Self::new(
                     bridge,
@@ -101,11 +102,13 @@ impl SettingsWindow {
                     cx,
                 )
             });
+            settings_entity = Some(entity.clone());
             window.activate_window();
-            entity
+            cx.new(|cx| gpui_kit::base::Root::new(entity, window, cx))
         }) else {
             return None;
         };
+        let entity = settings_entity?;
 
         let backdrop_failed = handle
             .update(cx, |_, window, _| {

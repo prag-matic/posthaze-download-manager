@@ -53,7 +53,6 @@ mod win32 {
     use std::path::PathBuf;
     use std::sync::{Mutex, OnceLock};
 
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{
         DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, DV_E_FORMATETC,
         DV_E_TYMED, E_INVALIDARG, E_NOTIMPL, FALSE, GlobalFree, HGLOBAL, HWND, LPARAM, LRESULT,
@@ -94,11 +93,7 @@ mod win32 {
     }
 
     fn win32_hwnd(window: &gpui_kit::Window) -> Option<HWND> {
-        let handle = HasWindowHandle::window_handle(window).ok()?;
-        match handle.as_raw() {
-            RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut c_void)),
-            _ => None,
-        }
+        chronophoto_ui::platform::window_hwnd_raw(window).map(|h| HWND(h as *mut c_void))
     }
 
     pub(super) fn install_drag_subclass(window: &gpui_kit::Window) {

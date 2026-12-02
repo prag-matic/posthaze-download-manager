@@ -84,12 +84,8 @@ pub(crate) fn format_startup_command(exe_path: &Path) -> String {
 
 #[cfg(target_os = "windows")]
 fn win32_hwnd(window: &gpui_kit::Window) -> Option<windows_sys::Win32::Foundation::HWND> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    match handle.as_raw() {
-        RawWindowHandle::Win32(h) => Some(h.hwnd.get() as windows_sys::Win32::Foundation::HWND),
-        _ => None,
-    }
+    chronophoto_ui::platform::window_hwnd_raw(window)
+        .map(|h| h as windows_sys::Win32::Foundation::HWND)
 }
 
 /// Hides a GPUI window from both the desktop and the Windows taskbar.
@@ -503,7 +499,6 @@ mod win32_taskbar {
     use std::cell::RefCell;
     use std::ffi::c_void;
 
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{
         CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -540,13 +535,10 @@ mod win32_taskbar {
     }
 
     pub(super) fn sync(window: &gpui_kit::Window, state: TaskbarProgressState) {
-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        let Some(raw_hwnd) = chronophoto_ui::platform::window_hwnd_raw(window) else {
             return;
         };
-        let RawWindowHandle::Win32(h) = handle.as_raw() else {
-            return;
-        };
-        let hwnd = HWND(h.hwnd.get() as *mut c_void);
+        let hwnd = HWND(raw_hwnd as *mut c_void);
 
         with_taskbar(|list| unsafe {
             match state {

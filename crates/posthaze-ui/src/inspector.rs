@@ -114,7 +114,7 @@ where
                     .label("Expand")
                     .tooltip("Expand Inspector")
                     .tone(GridTone::Chrome)
-                    .border(CellBorder::Left)
+                    .border(CellBorder::Start)
                     .compact(true)
                     .on_click(move |_, window, cx| on_toggle_collapse(window, cx)),
             )
@@ -138,7 +138,7 @@ where
                             .icon(IconName::PanelBottomClose)
                             .tooltip("Collapse Inspector")
                             .tone(GridTone::Chrome)
-                            .border(CellBorder::Left)
+                            .border(CellBorder::Start)
                             .compact(true)
                             .on_click(move |_, window, cx| on_toggle_collapse(window, cx)),
                     ),
@@ -280,8 +280,7 @@ where
                 None => msg.clone(),
             };
             el.child(
-                AlertBanner::new(msg)
-                    .id("errata-diagnostic-text")
+                AlertBanner::new("errata-diagnostic-text", msg)
                     .tone(AlertTone::Danger)
                     .tooltip(tip_full)
                     .when(row.is_resource_changed, |banner| {
@@ -291,7 +290,7 @@ where
                                 .label("Restart fresh")
                                 .tooltip("Restart Fresh")
                                 .tone(GridTone::Primary)
-                                .border(CellBorder::Left)
+                                .border(CellBorder::Start)
                                 .compact(true)
                                 .on_click(move |_, window, cx| {
                                     (callbacks.on_restart_fresh)(id_restart.clone(), window, cx);
@@ -304,7 +303,7 @@ where
                             .label("Delete")
                             .tooltip("Remove / Recycle (Shift+Click: Permanent)")
                             .tone(GridTone::Danger)
-                            .border(CellBorder::Left)
+                            .border(CellBorder::Start)
                             .compact(true)
                             .on_click(move |ev, window, cx| {
                                 (callbacks.on_delete)(
@@ -366,7 +365,7 @@ where
                         ),
                 )
                 .child(
-                    GridProgressTrack::new()
+                    GridProgressTrack::new("inspector-progress")
                         .height(px(22.0))
                         .border_color(if motion.completion_flash > 0.05 {
                             success.opacity(0.35 + 0.65 * motion.completion_flash)
