@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use chronophoto_ui::components::BrandPlate;
+use chronophoto_ui::components::layout::BrandPlate;
 use chronophoto_ui::palette::{PaletteTone, ThemeBackdrop};
 use chronophoto_ui::platform::{
     apply_window_backdrop, assert_window_dark_mode, is_forced_mica_polarity,

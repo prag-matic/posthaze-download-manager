@@ -2,10 +2,12 @@
 
 use std::time::Duration;
 
-use chronophoto_ui::components::{
-    AlertBanner, AlertTone, BadgeTone, CellBorder, GridBadge, GridCellButton, GridProgressTrack,
-    GridSectionHeader, GridStatusDot, GridTone,
+use chronophoto_ui::components::actions::GridCellButton;
+use chronophoto_ui::components::indicators::{
+    AlertBanner, GridBadge, GridProgressTrack, GridStatusDot,
 };
+use chronophoto_ui::components::layout::GridSectionHeader;
+use chronophoto_ui::components::shared::{AlertTone, BadgeTone, CellBorder, GridTone};
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{TYPE_BODY, TYPE_HEADER, TYPE_MICRO};
 use gpui_kit::assets::IconName;

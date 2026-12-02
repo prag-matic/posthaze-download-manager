@@ -28,10 +28,10 @@ mod view_model;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use chronophoto_ui::components::{
-    AlertBanner, AlertTone, BrandPlate, CellBorder, GridCellButton, GridStatusDot, GridTone,
-    SashAxis, SplitSash,
-};
+use chronophoto_ui::components::actions::GridCellButton;
+use chronophoto_ui::components::indicators::{AlertBanner, GridStatusDot};
+use chronophoto_ui::components::layout::{BrandPlate, SashAxis, SplitSash};
+use chronophoto_ui::components::shared::{AlertTone, CellBorder, GridTone};
 use chronophoto_ui::platform::{
     observe_window_backdrop_sync, spawn_mica_preference_listener, sync_theme_and_backdrops,
 };

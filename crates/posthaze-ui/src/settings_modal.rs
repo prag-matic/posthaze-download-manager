@@ -2,11 +2,13 @@
 
 use std::path::PathBuf;
 
-use chronophoto_ui::components::{
-    BadgeTone, CellBorder, GridBadge, GridBoxedButton, GridCellButton, GridInputBox, GridKvRow,
-    GridModalFooter, GridNavRow, GridProgressTrack, GridSectionHeader, GridSelectionBar, GridTone,
-    NavRowTone,
-};
+use chronophoto_ui::components::actions::{GridBoxedButton, GridCellButton};
+use chronophoto_ui::components::forms::GridInputBox;
+use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack, GridSelectionBar};
+use chronophoto_ui::components::layout::{GridKvRow, GridSectionHeader};
+use chronophoto_ui::components::navigation::GridNavRow;
+use chronophoto_ui::components::overlays::GridModalFooter;
+use chronophoto_ui::components::shared::{BadgeTone, CellBorder, GridTone, NavRowTone};
 use chronophoto_ui::palette::{
     ACCENT_PRESETS, BUILTIN_THEME_PRESETS, ThemeBadge, ThemeCatalog, ThemePreset,
 };
@@ -1250,6 +1252,7 @@ fn inline_feedback_banner(feedback: &Result<String, String>, cx: &App) -> AnyEle
 fn segmented_track(cx: &App) -> Div {
     let palette = cx.chrono().palette;
     div()
+        .self_start()
         .h(px(28.0))
         .bg(palette.chrome_elevated.hsla())
         .border_t_1()
@@ -1282,7 +1285,7 @@ fn compact_input(
                 .border_color(palette.chrome_border.hsla())
                 .flex()
                 .items_center()
-                .child(GridInputBox::new(state)),
+                .child(GridInputBox::new(state).framed(false)),
         )
         .when_some(unit, |el, u| {
             el.child(
@@ -1661,18 +1664,10 @@ where
     let mono = Theme::global(cx).mono_font_family.clone();
 
     let compact_cat_field = |label: &'static str, input: &Entity<InputState>| {
-        div()
-            .w_full()
-            .border_t_1()
-            .border_l_1()
-            .border_r_1()
-            .border_color(chrome_border)
-            .child(
-                GridKvRow::new(label, GridInputBox::new(input))
-                    .label_width(96.0)
-                    .tone(GridTone::Chrome)
-                    .value_bg(input_bg),
-            )
+        GridKvRow::new(label, GridInputBox::new(input).framed(false))
+            .label_width(96.0)
+            .tone(GridTone::Chrome)
+            .value_bg(input_bg)
     };
 
     let compact_chip_field = {
@@ -1771,7 +1766,7 @@ where
                                 .flex()
                                 .items_center()
                                 .text_size(TYPE_MICRO)
-                                .child(GridInputBox::new(input)),
+                                .child(GridInputBox::new(input).framed(false)),
                         )
                         .when(has_draft, |el| {
                             el.child(
@@ -1816,42 +1811,55 @@ where
         .child(settings_section(
             "Storage & Pre-Flight",
             vec![
-                stacked_row(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_stretch()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(labeled_input("Default Save Folder", &state.dir_input, cx)),
-                        )
-                        .child(
-                            div()
-                                .border_t_1()
-                                .border_b_1()
-                                .border_r_1()
-                                .border_color(chrome_border)
-                                .flex()
-                                .items_stretch()
-                                .child(
-                                    GridCellButton::new("settings-browse-dir")
-                                        .icon(IconName::FolderOpen)
-                                        .label("Browse")
-                                        .tooltip("Choose default download folder")
-                                        .tone(GridTone::Chrome)
-                                        .border(CellBorder::Left)
-                                        .on_click(move |_, window, cx| {
-                                            browse_action(
-                                                SettingsAction::BrowseSaveFolder,
-                                                window,
-                                                cx,
-                                            )
-                                        }),
-                                ),
-                        ),
-                ),
+                div()
+                    .w_full()
+                    .h(px(32.0))
+                    .flex()
+                    .items_stretch()
+                    .child(
+                        div()
+                            .w(px(160.0))
+                            .flex_shrink_0()
+                            .px_3()
+                            .py_1()
+                            .bg(chrome_elevated)
+                            .border_r_1()
+                            .border_color(chrome_border)
+                            .flex()
+                            .items_center()
+                            .font_family(mono.clone())
+                            .text_size(TYPE_MICRO)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(chrome_muted)
+                            .child("Default Save Folder"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .px_3()
+                            .py_1()
+                            .bg(input_bg)
+                            .flex()
+                            .items_center()
+                            .child(GridInputBox::new(&state.dir_input).framed(false)),
+                    )
+                    .child(
+                        GridCellButton::new("settings-browse-dir")
+                            .icon(IconName::FolderOpen)
+                            .label("Browse")
+                            .tooltip("Choose default download folder")
+                            .tone(GridTone::Chrome)
+                            .border(CellBorder::Left)
+                            .on_click(move |_, window, cx| {
+                                browse_action(
+                                    SettingsAction::BrowseSaveFolder,
+                                    window,
+                                    cx,
+                                )
+                            }),
+                    )
+                    .into_any_element(),
                 toggle_row(
                     "ui-lock-ext",
                     "Lock File Extension in Pre-Flight",
@@ -2076,9 +2084,10 @@ where
                                                     .flex_1()
                                                     .min_w_0()
                                                     .text_size(TYPE_MICRO)
-                                                    .child(GridInputBox::new(
-                                                        &state.cat_filter_input,
-                                                    )),
+                                                    .child(
+                                                        GridInputBox::new(&state.cat_filter_input)
+                                                            .framed(false),
+                                                    ),
                                             )
                                             .child(
                                                 div()

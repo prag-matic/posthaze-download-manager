@@ -1,9 +1,10 @@
 //! Left filter rail and live telemetry sidebar view for [PosthazeApp].
 
-use chronophoto_ui::components::{
-    CellBorder, GridCellButton, GridKvRow, GridNavRow, GridSectionHeader, GridSelectionBar,
-    GridStatusDot, GridTone, NavRowTone,
-};
+use chronophoto_ui::components::actions::GridCellButton;
+use chronophoto_ui::components::indicators::{GridSelectionBar, GridStatusDot};
+use chronophoto_ui::components::layout::{GridKvRow, GridSectionHeader};
+use chronophoto_ui::components::navigation::GridNavRow;
+use chronophoto_ui::components::shared::{CellBorder, GridTone, NavRowTone};
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{TYPE_BODY, TYPE_MICRO};
 use gpui_kit::assets::IconName;

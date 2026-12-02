@@ -3,11 +3,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chronophoto_ui::components::{
-    BadgeTone, CellBorder, GridBadge, GridCellButton, GridCheckOptionRow, GridCompactInputRow,
-    GridInputBox, GridKvRow, GridModalFooter, GridProgressTrack, GridStatusDot, GridTone,
-    ModalBackdrop, ModalPlate,
-};
+use chronophoto_ui::components::actions::GridCellButton;
+use chronophoto_ui::components::forms::{GridCompactInputRow, GridInputBox};
+use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack, GridStatusDot};
+use chronophoto_ui::components::layout::GridKvRow;
+use chronophoto_ui::components::navigation::GridCheckOptionRow;
+use chronophoto_ui::components::overlays::{GridModalFooter, ModalBackdrop, ModalPlate};
+use chronophoto_ui::components::shared::{BadgeTone, CellBorder, GridTone};
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{
     RADIUS_BADGE, RADIUS_CONTROL, TYPE_BODY, TYPE_HEADING, TYPE_MICRO,
@@ -2138,12 +2140,10 @@ pub(crate) fn labeled_input(
     cx: &App,
 ) -> impl IntoElement {
     let palette = cx.chrono().palette;
-    div().border_t_1().border_color(palette.chrome_border.hsla()).child(
-        GridKvRow::new(label, GridInputBox::new(state))
-            .label_width(160.0)
-            .tone(GridTone::Chrome)
-            .value_bg(palette.input_bg.hsla()),
-    )
+    GridKvRow::new(label, GridInputBox::new(state).framed(false))
+        .label_width(160.0)
+        .tone(GridTone::Chrome)
+        .value_bg(palette.input_bg.hsla())
 }
 
 #[cfg(test)]

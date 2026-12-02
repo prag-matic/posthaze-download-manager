@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use chronophoto_ui::components::GridDropdownSurface;
+use chronophoto_ui::components::navigation::GridDropdownSurface;
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{RADIUS_BADGE, TYPE_BODY};
 use gpui_kit::assets::IconName;

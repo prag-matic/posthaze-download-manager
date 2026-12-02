@@ -3,10 +3,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chronophoto_ui::components::{
-    BadgeTone, CellBorder, GridBadge, GridBoxedButton, GridCellButton, GridCheckOptionRow,
-    GridDropdownSurface, GridInputBox, GridProgressTrack, GridSelectionBar, GridTone,
-};
+use chronophoto_ui::components::actions::{GridBoxedButton, GridCellButton};
+use chronophoto_ui::components::forms::GridInputBox;
+use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack, GridSelectionBar};
+use chronophoto_ui::components::navigation::{GridCheckOptionRow, GridDropdownSurface};
+use chronophoto_ui::components::shared::{BadgeTone, CellBorder, GridTone};
 use chronophoto_ui::palette::ThemePalette;
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{TYPE_BODY, TYPE_DISPLAY, TYPE_HEADER, TYPE_MICRO, TYPE_ROW_PRIMARY};
@@ -73,7 +74,7 @@ impl PosthazeApp {
                             .bg(input_bg)
                             .flex()
                             .items_center()
-                            .child(GridInputBox::new(&self.url_input))
+                            .child(GridInputBox::new(&self.url_input).framed(false))
                             .into_any_element(),
                     })
                     // ADD URL button cell (right after the URL field, full cell width & height)
@@ -190,7 +191,7 @@ impl PosthazeApp {
                     .bg(input_bg)
                     .flex()
                     .items_center()
-                    .child(GridInputBox::new(&self.search_input)),
+                    .child(GridInputBox::new(&self.search_input).framed(false)),
             )
             .when(has_query, |el| {
                 el.child(self.toolbar_cell_button(
