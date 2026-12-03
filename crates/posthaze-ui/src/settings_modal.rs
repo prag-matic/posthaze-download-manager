@@ -11,7 +11,7 @@ use chronophoto_ui::components::forms::{
 use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack};
 use chronophoto_ui::components::layout::GridKvRow;
 use chronophoto_ui::components::navigation::{
-    Accordion, AccordionItem, AccordionMode, TabItem, Tabs, TabsVariant,
+    Accordion, AccordionItem, AccordionMode, ScrollArea, TabItem, Tabs, TabsVariant,
 };
 use chronophoto_ui::components::overlays::GridModalFooter;
 use chronophoto_ui::components::shared::{
@@ -1043,42 +1043,44 @@ where
                 ),
         )
         .child(
-            div()
-                .id("settings-scroll-pane")
+            ScrollArea::new("settings-scroll-pane")
                 .flex_1()
                 .min_h_0()
                 .w_full()
                 .bg(surface_bg)
-                .px_5()
-                .py_4()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap_4()
                 .child(
                     div()
-                        .pb_3()
-                        .border_b_1()
-                        .border_color(chrome_border)
+                        .w_full()
+                        .px_5()
+                        .py_4()
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap_4()
                         .child(
                             div()
-                                .font_family(mono.clone())
-                                .text_size(TYPE_HEADING)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(chrome_text)
-                                .child(state.active_tab.label()),
+                                .pb_3()
+                                .border_b_1()
+                                .border_color(chrome_border)
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .font_family(mono.clone())
+                                        .text_size(TYPE_HEADING)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(chrome_text)
+                                        .child(state.active_tab.label()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(TYPE_BODY)
+                                        .text_color(chrome_muted)
+                                        .child(state.active_tab.subtitle()),
+                                ),
                         )
-                        .child(
-                            div()
-                                .text_size(TYPE_BODY)
-                                .text_color(chrome_muted)
-                                .child(state.active_tab.subtitle()),
-                        ),
-                )
-                .child(body),
+                        .child(body),
+                ),
         )
         .when_some(state.error.clone(), |el, err| {
             el.child(
@@ -2128,11 +2130,12 @@ where
                                 SegmentItem::new("coll-overwrite", "Overwrite"),
                                 SegmentItem::new("coll-ask", "Ask Each Time"),
                             ])
-                            .selected_index(Some(collision_policy_to_index(
-                                state.draft.collision_policy,
-                            )))
+                            .selected_index(preset_to_index(
+                                &COLLISION_POLICIES,
+                                &state.draft.collision_policy,
+                            ))
                             .on_select(move |idx, window, cx| {
-                                if let Some(policy) = collision_policy_from_index(idx) {
+                                if let Some(policy) = preset_from_index(&COLLISION_POLICIES, idx) {
                                     act(SettingsAction::SetCollisionPolicy(policy), window, cx);
                                 }
                             })
@@ -2152,11 +2155,12 @@ where
                                 SegmentItem::new("del-remove", "Remove Entry"),
                                 SegmentItem::new("del-file", "Recycle Bin"),
                             ])
-                            .selected_index(Some(delete_default_to_index(
-                                state.draft.delete_action_default,
-                            )))
+                            .selected_index(preset_to_index(
+                                &DELETE_DEFAULT_ACTIONS,
+                                &state.draft.delete_action_default,
+                            ))
                             .on_select(move |idx, window, cx| {
-                                if let Some(def) = delete_default_from_index(idx) {
+                                if let Some(def) = preset_from_index(&DELETE_DEFAULT_ACTIONS, idx) {
                                     act(SettingsAction::SetDeleteDefault(def), window, cx);
                                 }
                             })
@@ -2552,11 +2556,12 @@ where
                                 SegmentItem::new("density-standard", "STANDARD"),
                                 SegmentItem::new("density-comfortable", "COMFORTABLE"),
                             ])
-                            .selected_index(Some(table_density_to_index(
-                                state.draft.ui_table_density,
-                            )))
+                            .selected_index(preset_to_index(
+                                &TABLE_DENSITIES,
+                                &state.draft.ui_table_density,
+                            ))
                             .on_select(move |idx, window, cx| {
-                                if let Some(density) = table_density_from_index(idx) {
+                                if let Some(density) = preset_from_index(&TABLE_DENSITIES, idx) {
                                     act(SettingsAction::SetTableDensity(density), window, cx);
                                 }
                             })
@@ -3122,65 +3127,37 @@ const SPEED_LIMIT_MIN: f64 = 0.0;
 const SPEED_LIMIT_STEP: f64 = 64.0;
 const AUTO_RETRY_MIN: f64 = 0.0;
 const AUTO_RETRY_MAX: f64 = 10.0;
+const COLLISION_POLICIES: [CollisionPolicy; 3] = [
+    CollisionPolicy::Rename,
+    CollisionPolicy::Overwrite,
+    CollisionPolicy::Ask,
+];
+const DELETE_DEFAULT_ACTIONS: [DeleteDefaultAction; 3] = [
+    DeleteDefaultAction::Ask,
+    DeleteDefaultAction::Remove,
+    DeleteDefaultAction::DeleteFile,
+];
+const TABLE_DENSITIES: [TableDensity; 3] = [
+    TableDensity::Compact,
+    TableDensity::Standard,
+    TableDensity::Comfortable,
+];
 const ZOOM_PRESETS: [u16; 4] = [90, 100, 110, 125];
 
-fn collision_policy_to_index(policy: CollisionPolicy) -> usize {
-    match policy {
-        CollisionPolicy::Rename => 0,
-        CollisionPolicy::Overwrite => 1,
-        CollisionPolicy::Ask => 2,
-    }
+fn preset_to_index<T: PartialEq>(presets: &[T], value: &T) -> Option<usize> {
+    presets.iter().position(|item| item == value)
 }
 
-fn collision_policy_from_index(idx: usize) -> Option<CollisionPolicy> {
-    match idx {
-        0 => Some(CollisionPolicy::Rename),
-        1 => Some(CollisionPolicy::Overwrite),
-        2 => Some(CollisionPolicy::Ask),
-        _ => None,
-    }
-}
-
-fn delete_default_to_index(action: DeleteDefaultAction) -> usize {
-    match action {
-        DeleteDefaultAction::Ask => 0,
-        DeleteDefaultAction::Remove => 1,
-        DeleteDefaultAction::DeleteFile => 2,
-    }
-}
-
-fn delete_default_from_index(idx: usize) -> Option<DeleteDefaultAction> {
-    match idx {
-        0 => Some(DeleteDefaultAction::Ask),
-        1 => Some(DeleteDefaultAction::Remove),
-        2 => Some(DeleteDefaultAction::DeleteFile),
-        _ => None,
-    }
-}
-
-fn table_density_to_index(density: TableDensity) -> usize {
-    match density {
-        TableDensity::Compact => 0,
-        TableDensity::Standard => 1,
-        TableDensity::Comfortable => 2,
-    }
-}
-
-fn table_density_from_index(idx: usize) -> Option<TableDensity> {
-    match idx {
-        0 => Some(TableDensity::Compact),
-        1 => Some(TableDensity::Standard),
-        2 => Some(TableDensity::Comfortable),
-        _ => None,
-    }
+fn preset_from_index<T: Copy>(presets: &[T], idx: usize) -> Option<T> {
+    presets.get(idx).copied()
 }
 
 fn zoom_percent_to_index(zoom: u16) -> Option<usize> {
-    ZOOM_PRESETS.iter().position(|&p| p == zoom)
+    preset_to_index(&ZOOM_PRESETS, &zoom)
 }
 
 fn zoom_percent_from_index(idx: usize) -> Option<u16> {
-    ZOOM_PRESETS.get(idx).copied()
+    preset_from_index(&ZOOM_PRESETS, idx)
 }
 
 fn visible_columns_to_indices(speed: bool, eta: bool, segs: bool) -> Vec<usize> {
@@ -3226,15 +3203,14 @@ fn mica_fallback_status_note(
 #[cfg(test)]
 mod tests {
     use super::{
-        AUTO_RETRY_MAX, AUTO_RETRY_MIN, CONCURRENT_MIN, SettingsDraft, SettingsTab,
-        SPEED_LIMIT_MIN, WORKERS_MAX, WORKERS_MIN, collision_policy_from_index,
-        collision_policy_to_index, delete_default_from_index, delete_default_to_index,
-        mica_fallback_status_note, proxy_mode_label, table_density_from_index,
-        table_density_to_index, visible_columns_from_indices, visible_columns_to_indices,
+        AUTO_RETRY_MAX, AUTO_RETRY_MIN, COLLISION_POLICIES, CONCURRENT_MIN,
+        DELETE_DEFAULT_ACTIONS, SPEED_LIMIT_MIN, SettingsDraft, SettingsTab, TABLE_DENSITIES,
+        WORKERS_MAX, WORKERS_MIN, mica_fallback_status_note, preset_from_index, preset_to_index,
+        proxy_mode_label, visible_columns_from_indices, visible_columns_to_indices,
         zoom_percent_from_index, zoom_percent_to_index,
     };
     use chronophoto_ui::platform::MicaFallbackReason;
-    use posthaze_engine::{CollisionPolicy, DeleteDefaultAction, ProxyMode, Settings, TableDensity};
+    use posthaze_engine::{ProxyMode, Settings};
 
     #[test]
     fn mica_fallback_status_note_only_shows_for_mica_presets_when_unavailable() {
@@ -3326,35 +3302,24 @@ mod tests {
             ["General", "Downloads", "Network", "Appearance", "Integrations", "System"]
         );
 
-        for policy in [
-            CollisionPolicy::Rename,
-            CollisionPolicy::Overwrite,
-            CollisionPolicy::Ask,
-        ] {
-            let idx = collision_policy_to_index(policy);
-            assert_eq!(collision_policy_from_index(idx), Some(policy));
+        for policy in COLLISION_POLICIES {
+            let idx = preset_to_index(&COLLISION_POLICIES, &policy).expect("policy preset index");
+            assert_eq!(preset_from_index(&COLLISION_POLICIES, idx), Some(policy));
         }
-        assert_eq!(collision_policy_from_index(99), None);
+        assert_eq!(preset_from_index(&COLLISION_POLICIES, 99), None);
 
-        for del in [
-            DeleteDefaultAction::Ask,
-            DeleteDefaultAction::Remove,
-            DeleteDefaultAction::DeleteFile,
-        ] {
-            let idx = delete_default_to_index(del);
-            assert_eq!(delete_default_from_index(idx), Some(del));
+        for del in DELETE_DEFAULT_ACTIONS {
+            let idx = preset_to_index(&DELETE_DEFAULT_ACTIONS, &del)
+                .expect("delete default preset index");
+            assert_eq!(preset_from_index(&DELETE_DEFAULT_ACTIONS, idx), Some(del));
         }
-        assert_eq!(delete_default_from_index(99), None);
+        assert_eq!(preset_from_index(&DELETE_DEFAULT_ACTIONS, 99), None);
 
-        for density in [
-            TableDensity::Compact,
-            TableDensity::Standard,
-            TableDensity::Comfortable,
-        ] {
-            let idx = table_density_to_index(density);
-            assert_eq!(table_density_from_index(idx), Some(density));
+        for density in TABLE_DENSITIES {
+            let idx = preset_to_index(&TABLE_DENSITIES, &density).expect("density preset index");
+            assert_eq!(preset_from_index(&TABLE_DENSITIES, idx), Some(density));
         }
-        assert_eq!(table_density_from_index(99), None);
+        assert_eq!(preset_from_index(&TABLE_DENSITIES, 99), None);
 
         assert_eq!(zoom_percent_to_index(90), Some(0));
         assert_eq!(zoom_percent_to_index(100), Some(1));

@@ -1,30 +1,15 @@
 //! Right-click context menu for download rows.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use chronophoto_ui::components::menus::{PopupMenu, PopupMenuItem};
-use chronophoto_ui::components::navigation::GridDropdownSurface;
-use chronophoto_ui::theme::ChronoAppExt;
-use chronophoto_ui::tokens::{RADIUS_BADGE, TYPE_BODY};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use posthaze_engine::{DownloadId, DownloadState};
 
 use crate::view_model::DownloadRowView;
 
 const MENU_WIDTH: f32 = 252.0;
-const MENU_ITEM_HEIGHT: f32 = 28.0;
-const MENU_EDGE_MARGIN: f32 = 8.0;
-
-/// Active right-click context menu anchored to a download row.
-#[derive(Debug, Clone)]
-pub(crate) struct ContextMenuState {
-    pub download_id: DownloadId,
-    pub anchor: Point<Pixels>,
-}
 
 /// Actions exposed in the download row context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,147 +313,6 @@ where
     menu.min_w(px(MENU_WIDTH))
 }
 
-/// Clamps the floating menu origin inside the current viewport bounds.
-pub(crate) fn clamp_menu_position(
-    anchor: Point<Pixels>,
-    viewport: Size<Pixels>,
-    menu_width: f32,
-    menu_height: f32,
-) -> Point<Pixels> {
-    let max_x = (f32::from(viewport.width) - menu_width - MENU_EDGE_MARGIN).max(MENU_EDGE_MARGIN);
-    let max_y = (f32::from(viewport.height) - menu_height - MENU_EDGE_MARGIN).max(MENU_EDGE_MARGIN);
-    Point {
-        x: px(f32::from(anchor.x).clamp(MENU_EDGE_MARGIN, max_x)),
-        y: px(f32::from(anchor.y).clamp(MENU_EDGE_MARGIN, max_y)),
-    }
-}
-
-/// Renders the floating download row context menu and its click-away backdrop.
-pub(crate) fn render_context_menu<F1, F2>(
-    row: &DownloadRowView,
-    anchor: Point<Pixels>,
-    viewport: Size<Pixels>,
-    cx: &App,
-    on_close: F1,
-    on_action: F2,
-) -> AnyElement
-where
-    F1: Fn(&mut Window, &mut App) + Clone + 'static,
-    F2: Fn(DownloadId, ContextMenuAction, &mut Window, &mut App) + Clone + 'static,
-{
-    let palette = cx.chrono().palette;
-    let chrome_border = palette.chrome_border.hsla();
-    let chrome_text = palette.chrome_text.hsla();
-    let chrome_muted = palette.chrome_muted.hsla();
-    let danger_color = palette.danger.hsla();
-    let danger_surface = palette.danger_surface();
-    let surface_hover = palette.surface_hover.hsla();
-
-    let entries = build_row_menu_items(row);
-    let estimated_height = entries.iter().fold(10.0_f32, |acc, entry| {
-        acc + match entry {
-            ContextMenuEntry::Item { .. } => MENU_ITEM_HEIGHT,
-            ContextMenuEntry::Separator => 9.0,
-        }
-    });
-    let pos = clamp_menu_position(anchor, viewport, MENU_WIDTH, estimated_height);
-    let on_close_right = on_close.clone();
-    let download_id = row.id.clone();
-
-    div()
-        .id("context-menu-backdrop")
-        .absolute()
-        .inset_0()
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            on_close(window, cx);
-        })
-        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
-            on_close_right(window, cx);
-        })
-        .child(
-            div()
-                .absolute()
-                .left(pos.x)
-                .top(pos.y)
-                .w(px(MENU_WIDTH))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .child(
-                    GridDropdownSurface::new("context-menu-surface").child(
-                        div().py_1().children(entries.into_iter().enumerate().map(|(idx, entry)| {
-                            match entry {
-                                ContextMenuEntry::Separator => div()
-                                    .my_1()
-                                    .h(px(1.0))
-                                    .w_full()
-                                    .bg(chrome_border)
-                                    .into_any_element(),
-                                ContextMenuEntry::Item {
-                                    action,
-                                    label,
-                                    icon,
-                                    enabled,
-                                    danger,
-                                } => {
-                                    let text_color = if !enabled {
-                                        chrome_muted.opacity(0.45)
-                                    } else if danger {
-                                        danger_color
-                                    } else {
-                                        chrome_text
-                                    };
-                                    let icon_color = if !enabled {
-                                        chrome_muted.opacity(0.45)
-                                    } else if danger {
-                                        danger_color
-                                    } else {
-                                        chrome_muted
-                                    };
-                                    let id = download_id.clone();
-                                    let on_act = on_action.clone();
-
-                                    div()
-                                        .id(SharedString::from(format!("ctx-item-{idx}")))
-                                        .h(px(MENU_ITEM_HEIGHT))
-                                        .px_2p5()
-                                        .mx_1()
-                                        .rounded(RADIUS_BADGE)
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .text_size(TYPE_BODY)
-                                        .line_height(px(18.0))
-                                        .text_color(text_color)
-                                        .when(enabled, |el| {
-                                            el.cursor_pointer()
-                                                .hover(move |s| {
-                                                    s.bg(if danger {
-                                                        danger_surface
-                                                    } else {
-                                                        surface_hover
-                                                    })
-                                                })
-                                                .on_click(move |_, window, cx| {
-                                                    on_act(id.clone(), action, window, cx);
-                                                })
-                                        })
-                                        .child(Icon::new(icon).size(px(13.0)).text_color(icon_color))
-                                        .child(label)
-                                        .into_any_element()
-                                }
-                            }
-                        })),
-                    ),
-                )
-                .with_animation(
-                    "context-menu-enter",
-                    Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-                    |el, delta| el.mt(px((1.0 - delta) * 4.0)).opacity(0.7 + 0.3 * delta),
-                ),
-        )
-        .into_any_element()
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -591,24 +435,6 @@ mod tests {
                 ..
             }
         )));
-    }
-
-    #[::core::prelude::v1::test]
-    fn clamp_menu_position_keeps_menu_inside_viewport() {
-        let clamped = clamp_menu_position(
-            Point {
-                x: px(1390.0),
-                y: px(880.0),
-            },
-            Size {
-                width: px(1440.0),
-                height: px(900.0),
-            },
-            224.0,
-            260.0,
-        );
-        assert_eq!(f32::from(clamped.x), 1440.0 - 224.0 - 8.0);
-        assert_eq!(f32::from(clamped.y), 900.0 - 260.0 - 8.0);
     }
 
     #[::core::prelude::v1::test]

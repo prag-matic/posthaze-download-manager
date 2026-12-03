@@ -26,9 +26,10 @@ use crate::assets::BRAND_LOGO_SVG;
 use crate::bridge::{EngineBridge, EngineCommand};
 use crate::curl_parser::{find_header_value, set_or_remove_header};
 use crate::modals::{
-    ConfirmAction, DuplicateBannerAction, DuplicateMatch, PreflightModalState, PreflightTab,
-    category_dropdown_extra_height, folder_dropdown_extra_height, preflight_options_height,
-    render_confirm_modal, render_preflight_card, split_filename_extension,
+    ConfirmAction, DuplicateBannerAction, DuplicateMatch, PreflightCallbacks, PreflightModalState,
+    PreflightTab, category_dropdown_extra_height, folder_dropdown_extra_height,
+    preflight_options_height, render_confirm_modal, render_preflight_card,
+    split_filename_extension,
 };
 use crate::notifications::ToastRequest;
 use crate::platform_hooks::open_file_in_shell;
@@ -965,154 +966,156 @@ impl Render for PreflightWindow {
             cx,
             show_add_paused,
             self.settings.auto_categorize_folders,
-            |window, _| {
-                window.remove_window();
-            },
-            move |url, headers, window, cx| {
-                entity_retry.update(cx, |win, cx| {
-                    win.begin_probe(url, headers, window, cx);
-                });
-            },
-            move |delta, _, cx| {
-                entity_delta.update(cx, |win, cx| {
-                    if let PreflightModalState::Resolved { workers, .. } = &mut win.state {
-                        let next = (*workers as isize + delta).clamp(1, 32) as usize;
-                        *workers = next;
-                        cx.notify();
-                    }
-                });
-            },
-            move |start_now, window, cx| {
-                entity_confirm.update(cx, |win, cx| {
-                    win.confirm_preflight(start_now, window, cx);
-                });
-            },
-            move |edit_url, window, cx| {
-                entity_edit.update(cx, |win, cx| {
-                    let main_win = win.main_window;
-                    let main_app = win.main_app.clone();
-                    let _ = main_win.update(cx, |_, mw, cx| {
-                        let _ = main_app.update(cx, |app, cx| {
-                            app.url_input.update(cx, |st, cx| {
-                                st.set_value(edit_url, mw, cx);
-                            });
-                            cx.notify();
-                        });
-                        mw.activate_window();
+            PreflightCallbacks {
+                on_close: std::rc::Rc::new(|window, _| {
+                    window.remove_window();
+                }),
+                on_retry: std::rc::Rc::new(move |url, headers, window, cx| {
+                    entity_retry.update(cx, |win, cx| {
+                        win.begin_probe(url, headers, window, cx);
                     });
-                });
-                window.remove_window();
-            },
-            move |window, cx| {
-                entity_browse_dir.update(cx, |win, cx| {
-                    if let PreflightModalState::Resolved {
-                        dir_dropdown_open, ..
-                    } = &mut win.state
-                    {
-                        *dir_dropdown_open = false;
-                        win.sync_height(window);
-                    }
-                    win.browse_destination_dir(window, cx);
-                });
-            },
-            move |window, cx| {
-                entity_ext_lock.update(cx, |win, cx| {
-                    win.toggle_extension_lock(window, cx);
-                });
-            },
-            move |window, cx| {
-                entity_toggle_dropdown.update(cx, |win, cx| {
-                    if let PreflightModalState::Resolved {
-                        dir_dropdown_open,
-                        category_dropdown_open,
-                        ..
-                    } = &mut win.state
-                    {
-                        *dir_dropdown_open = !*dir_dropdown_open;
-                        if *dir_dropdown_open {
-                            *category_dropdown_open = false;
+                }),
+                on_worker_delta: std::rc::Rc::new(move |delta, _, cx| {
+                    entity_delta.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved { workers, .. } = &mut win.state {
+                            let next = (*workers as isize + delta).clamp(1, 32) as usize;
+                            *workers = next;
+                            cx.notify();
                         }
-                        win.sync_height(window);
-                        cx.notify();
-                    }
-                });
-            },
-            move |folder, window, cx| {
-                entity_recent_dir.update(cx, |win, cx| {
-                    if let PreflightModalState::Resolved {
-                        dir_input,
-                        dir_dropdown_open,
-                        ..
-                    } = &mut win.state
-                    {
-                        let value = folder.to_string_lossy().to_string();
-                        *dir_dropdown_open = false;
-                        dir_input.update(cx, |st, cx| {
-                            st.set_value(value, window, cx);
+                    });
+                }),
+                on_confirm: std::rc::Rc::new(move |start_now, window, cx| {
+                    entity_confirm.update(cx, |win, cx| {
+                        win.confirm_preflight(start_now, window, cx);
+                    });
+                }),
+                on_edit_url: std::rc::Rc::new(move |edit_url, window, cx| {
+                    entity_edit.update(cx, |win, cx| {
+                        let main_win = win.main_window;
+                        let main_app = win.main_app.clone();
+                        let _ = main_win.update(cx, |_, mw, cx| {
+                            let _ = main_app.update(cx, |app, cx| {
+                                app.url_input.update(cx, |st, cx| {
+                                    st.set_value(edit_url, mw, cx);
+                                });
+                                cx.notify();
+                            });
+                            mw.activate_window();
                         });
-                        win.sync_height(window);
-                        cx.notify();
-                    }
-                });
-            },
-            move |action, window, cx| {
-                entity_open_dup.update(cx, |win, cx| {
-                    win.handle_duplicate_action(action, window, cx);
-                });
-            },
-            move |window, cx| {
-                entity_toggle_cat.update(cx, |win, cx| {
-                    if let PreflightModalState::Resolved {
-                        category_dropdown_open,
-                        dir_dropdown_open,
-                        ..
-                    } = &mut win.state
-                    {
-                        *category_dropdown_open = !*category_dropdown_open;
-                        if *category_dropdown_open {
+                    });
+                    window.remove_window();
+                }),
+                on_browse_dir: std::rc::Rc::new(move |window, cx| {
+                    entity_browse_dir.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved {
+                            dir_dropdown_open, ..
+                        } = &mut win.state
+                        {
                             *dir_dropdown_open = false;
+                            win.sync_height(window);
                         }
-                        win.sync_height(window);
-                        cx.notify();
-                    }
-                });
-            },
-            move |cat_id, window, cx| {
-                entity_pick_cat.update(cx, |win, cx| {
-                    if let PreflightModalState::Resolved {
-                        categories,
-                        selected_category_id,
-                        category_dropdown_open,
-                        dir_input,
-                        default_dir,
-                        ..
-                    } = &mut win.state
-                    {
-                        *selected_category_id = cat_id.clone();
-                        *category_dropdown_open = false;
-                        if let Some(cat) = categories.iter().find(|c| c.id == cat_id) {
-                            let next_dir = effective_category_dir(cat, default_dir.as_path());
-                            let value = next_dir.to_string_lossy().to_string();
+                        win.browse_destination_dir(window, cx);
+                    });
+                }),
+                on_toggle_ext_lock: std::rc::Rc::new(move |window, cx| {
+                    entity_ext_lock.update(cx, |win, cx| {
+                        win.toggle_extension_lock(window, cx);
+                    });
+                }),
+                on_toggle_dir_dropdown: std::rc::Rc::new(move |window, cx| {
+                    entity_toggle_dropdown.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved {
+                            dir_dropdown_open,
+                            category_dropdown_open,
+                            ..
+                        } = &mut win.state
+                        {
+                            *dir_dropdown_open = !*dir_dropdown_open;
+                            if *dir_dropdown_open {
+                                *category_dropdown_open = false;
+                            }
+                            win.sync_height(window);
+                            cx.notify();
+                        }
+                    });
+                }),
+                on_pick_recent_dir: std::rc::Rc::new(move |folder, window, cx| {
+                    entity_recent_dir.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved {
+                            dir_input,
+                            dir_dropdown_open,
+                            ..
+                        } = &mut win.state
+                        {
+                            let value = folder.to_string_lossy().to_string();
+                            *dir_dropdown_open = false;
                             dir_input.update(cx, |st, cx| {
                                 st.set_value(value, window, cx);
                             });
+                            win.sync_height(window);
+                            cx.notify();
                         }
-                        win.sync_height(window);
-                        cx.notify();
-                    }
-                });
-            },
-            move |expanded, window, cx| {
-                entity_toggle_headers.update(cx, |win, cx| {
-                    if let PreflightModalState::Resolved {
-                        headers_expanded, ..
-                    } = &mut win.state
-                    {
-                        *headers_expanded = expanded;
-                        win.sync_height(window);
-                        cx.notify();
-                    }
-                });
+                    });
+                }),
+                on_open_duplicate: std::rc::Rc::new(move |action, window, cx| {
+                    entity_open_dup.update(cx, |win, cx| {
+                        win.handle_duplicate_action(action, window, cx);
+                    });
+                }),
+                on_toggle_category_dropdown: std::rc::Rc::new(move |window, cx| {
+                    entity_toggle_cat.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved {
+                            category_dropdown_open,
+                            dir_dropdown_open,
+                            ..
+                        } = &mut win.state
+                        {
+                            *category_dropdown_open = !*category_dropdown_open;
+                            if *category_dropdown_open {
+                                *dir_dropdown_open = false;
+                            }
+                            win.sync_height(window);
+                            cx.notify();
+                        }
+                    });
+                }),
+                on_pick_category: std::rc::Rc::new(move |cat_id, window, cx| {
+                    entity_pick_cat.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved {
+                            categories,
+                            selected_category_id,
+                            category_dropdown_open,
+                            dir_input,
+                            default_dir,
+                            ..
+                        } = &mut win.state
+                        {
+                            *selected_category_id = cat_id.clone();
+                            *category_dropdown_open = false;
+                            if let Some(cat) = categories.iter().find(|c| c.id == cat_id) {
+                                let next_dir = effective_category_dir(cat, default_dir.as_path());
+                                let value = next_dir.to_string_lossy().to_string();
+                                dir_input.update(cx, |st, cx| {
+                                    st.set_value(value, window, cx);
+                                });
+                            }
+                            win.sync_height(window);
+                            cx.notify();
+                        }
+                    });
+                }),
+                on_headers_expand_change: std::rc::Rc::new(move |expanded, window, cx| {
+                    entity_toggle_headers.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved {
+                            headers_expanded, ..
+                        } = &mut win.state
+                        {
+                            *headers_expanded = expanded;
+                            win.sync_height(window);
+                            cx.notify();
+                        }
+                    });
+                }),
             },
         );
 

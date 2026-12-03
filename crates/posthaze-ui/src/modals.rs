@@ -173,41 +173,49 @@ pub(crate) fn preflight_headers_disclosure_title(header_count: usize) -> String 
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn render_preflight_card<F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13>(
+type UiCallback = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+type UiCallbackArg<T> = std::rc::Rc<dyn Fn(T, &mut Window, &mut App)>;
+type UiRetryCallback = std::rc::Rc<dyn Fn(String, Vec<(String, String)>, &mut Window, &mut App)>;
+
+/// Callback bundle for [`render_preflight_card`].
+pub(crate) struct PreflightCallbacks {
+    pub on_close: UiCallback,
+    pub on_retry: UiRetryCallback,
+    pub on_worker_delta: UiCallbackArg<isize>,
+    pub on_confirm: UiCallbackArg<bool>,
+    pub on_edit_url: UiCallbackArg<String>,
+    pub on_browse_dir: UiCallback,
+    pub on_toggle_ext_lock: UiCallback,
+    pub on_toggle_dir_dropdown: UiCallback,
+    pub on_pick_recent_dir: UiCallbackArg<PathBuf>,
+    pub on_open_duplicate: UiCallbackArg<DuplicateBannerAction>,
+    pub on_toggle_category_dropdown: UiCallback,
+    pub on_pick_category: UiCallbackArg<String>,
+    pub on_headers_expand_change: UiCallbackArg<bool>,
+}
+
+pub(crate) fn render_preflight_card(
     state: &PreflightModalState,
     cx: &App,
     show_add_paused: bool,
     auto_categorize_enabled: bool,
-    on_close: F1,
-    on_retry: F2,
-    on_worker_delta: F3,
-    on_confirm: F4,
-    on_edit_url: F5,
-    on_browse_dir: F6,
-    on_toggle_ext_lock: F7,
-    on_toggle_dir_dropdown: F8,
-    on_pick_recent_dir: F9,
-    on_open_duplicate: F10,
-    on_toggle_category_dropdown: F11,
-    on_pick_category: F12,
-    on_headers_expand_change: F13,
-) -> AnyElement
-where
-    F1: Fn(&mut Window, &mut App) + Clone + 'static,
-    F2: Fn(String, Vec<(String, String)>, &mut Window, &mut App) + 'static,
-    F3: Fn(isize, &mut Window, &mut App) + Clone + 'static,
-    F4: Fn(bool, &mut Window, &mut App) + Clone + 'static,
-    F5: Fn(String, &mut Window, &mut App) + 'static,
-    F6: Fn(&mut Window, &mut App) + Clone + 'static,
-    F7: Fn(&mut Window, &mut App) + 'static,
-    F8: Fn(&mut Window, &mut App) + 'static,
-    F9: Fn(PathBuf, &mut Window, &mut App) + Clone + 'static,
-    F10: Fn(DuplicateBannerAction, &mut Window, &mut App) + Clone + 'static,
-    F11: Fn(&mut Window, &mut App) + 'static,
-    F12: Fn(String, &mut Window, &mut App) + Clone + 'static,
-    F13: Fn(bool, &mut Window, &mut App) + Clone + 'static,
-{
+    callbacks: PreflightCallbacks,
+) -> AnyElement {
+    let PreflightCallbacks {
+        on_close,
+        on_retry,
+        on_worker_delta,
+        on_confirm,
+        on_edit_url,
+        on_browse_dir,
+        on_toggle_ext_lock,
+        on_toggle_dir_dropdown,
+        on_pick_recent_dir,
+        on_open_duplicate,
+        on_toggle_category_dropdown,
+        on_pick_category,
+        on_headers_expand_change,
+    } = callbacks;
     let palette = cx.chrono().palette;
     let chrome_bg = palette.chrome_bg.hsla();
     let chrome_elevated = palette.chrome_elevated.hsla();
@@ -699,12 +707,13 @@ where
                                             ),
                                     )
                                     .when(*category_dropdown_open, |el| {
+                                        let pick_cat = on_pick_category.clone();
                                         el.child(render_category_dropdown_panel(
                                             categories,
                                             selected_category_id,
                                             default_dir.as_path(),
                                             cx,
-                                            on_pick_category.clone(),
+                                            move |cat_id, window, cx| pick_cat(cat_id, window, cx),
                                         ))
                                     }),
                             )
@@ -751,13 +760,14 @@ where
                                         ),
                                     ))
                                     .when(*dir_dropdown_open, |el| {
+                                        let pick_dir = on_pick_recent_dir.clone();
                                         el.child(render_folder_dropdown_panel(
                                             "pf-dir-menu",
                                             default_dir.as_path(),
                                             recent_folders,
                                             &current_dir_text,
                                             cx,
-                                            on_pick_recent_dir.clone(),
+                                            move |dir, window, cx| pick_dir(dir, window, cx),
                                         ))
                                     }),
                             ),
