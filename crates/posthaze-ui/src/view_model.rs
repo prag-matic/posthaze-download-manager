@@ -706,6 +706,228 @@ pub fn resolve_keyboard_action(key: &str, ctx: KeyboardContext) -> KeyboardActio
     }
 }
 
+/// Aggregated queue telemetry rendered in the main window [`StatusBar`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusBarTelemetry {
+    pub total_count: usize,
+    pub active_count: usize,
+    pub queued_count: usize,
+    pub paused_count: usize,
+    pub completed_count: usize,
+    pub failed_count: usize,
+    pub active_workers: usize,
+    pub total_speed: u64,
+    pub max_concurrent: usize,
+}
+
+impl StatusBarTelemetry {
+    /// Formats the start-slot queue summary string.
+    pub fn queue_summary(&self) -> String {
+        if self.total_count == 0 {
+            return "QUEUE EMPTY".to_string();
+        }
+        let mut parts = vec![
+            format!("{} TOTAL", self.total_count),
+            format!("{} ACTIVE", self.active_count),
+        ];
+        if self.queued_count > 0 {
+            parts.push(format!("{} QUEUED", self.queued_count));
+        }
+        if self.paused_count > 0 {
+            parts.push(format!("{} PAUSED", self.paused_count));
+        }
+        if self.completed_count > 0 {
+            parts.push(format!("{} DONE", self.completed_count));
+        }
+        if self.failed_count > 0 {
+            parts.push(format!("{} FAILED", self.failed_count));
+        }
+        parts.join(" · ")
+    }
+
+    /// Formats the center-slot aggregate speed string.
+    pub fn speed_summary(&self) -> String {
+        if self.active_count > 0 {
+            format_speed(self.total_speed)
+        } else {
+            "IDLE".to_string()
+        }
+    }
+
+    /// Formats the end-slot active workers and slot capacity string.
+    pub fn workers_summary(&self) -> String {
+        format!(
+            "WORKERS {} · SLOTS {}/{}",
+            self.active_workers, self.active_count, self.max_concurrent
+        )
+    }
+}
+
+/// Computes [`StatusBarTelemetry`] from the current `Download` rows and concurrency limit.
+pub fn compute_status_bar_telemetry(
+    rows: &[DownloadRowView],
+    max_concurrent: usize,
+) -> StatusBarTelemetry {
+    let mut telemetry = StatusBarTelemetry {
+        total_count: rows.len(),
+        active_count: 0,
+        queued_count: 0,
+        paused_count: 0,
+        completed_count: 0,
+        failed_count: 0,
+        active_workers: 0,
+        total_speed: 0,
+        max_concurrent,
+    };
+    for row in rows {
+        match row.state {
+            DownloadState::Active | DownloadState::Probing => {
+                telemetry.active_count += 1;
+                telemetry.active_workers += row.active_workers;
+                telemetry.total_speed = telemetry.total_speed.saturating_add(row.bytes_per_sec);
+            }
+            DownloadState::Queued => telemetry.queued_count += 1,
+            DownloadState::Paused => telemetry.paused_count += 1,
+            DownloadState::Completed => telemetry.completed_count += 1,
+            DownloadState::Failed => telemetry.failed_count += 1,
+            DownloadState::Cancelled => {}
+        }
+    }
+    telemetry
+}
+
+/// Action dispatched when the user confirms a [`CommandPalette`](chronophoto_ui::components::menus::CommandPalette) entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandPaletteAction {
+    PasteUrlAndProbe,
+    PauseAll,
+    ResumeAll,
+    OpenSettings,
+    SwitchTheme { theme_id: String, theme_name: String },
+    JumpToDownload { id: DownloadId, filename: String },
+}
+
+/// Pure descriptor for a single [`CommandPalette`](chronophoto_ui::components::menus::CommandPalette) item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandPaletteEntry {
+    pub label: String,
+    pub keywords: Vec<String>,
+    pub checked: bool,
+    pub action: CommandPaletteAction,
+}
+
+const MAX_COMMAND_PALETTE_DOWNLOADS: usize = 25;
+
+/// Builds the ordered list of [`CommandPaletteEntry`] items for the main window palette.
+pub fn build_command_palette_entries(
+    rows: &[DownloadRowView],
+    active_theme_id: &str,
+) -> Vec<CommandPaletteEntry> {
+    let mut entries = vec![
+        CommandPaletteEntry {
+            label: "Paste URL & Probe Clipboard".to_string(),
+            keywords: vec![
+                "paste".to_string(),
+                "clipboard".to_string(),
+                "url".to_string(),
+                "add".to_string(),
+                "new".to_string(),
+            ],
+            checked: false,
+            action: CommandPaletteAction::PasteUrlAndProbe,
+        },
+        CommandPaletteEntry {
+            label: "Pause All Downloads".to_string(),
+            keywords: vec!["pause".to_string(), "stop".to_string(), "queue".to_string()],
+            checked: false,
+            action: CommandPaletteAction::PauseAll,
+        },
+        CommandPaletteEntry {
+            label: "Resume All Downloads".to_string(),
+            keywords: vec!["resume".to_string(), "start".to_string(), "queue".to_string()],
+            checked: false,
+            action: CommandPaletteAction::ResumeAll,
+        },
+        CommandPaletteEntry {
+            label: "Open Settings".to_string(),
+            keywords: vec![
+                "settings".to_string(),
+                "preferences".to_string(),
+                "options".to_string(),
+            ],
+            checked: false,
+            action: CommandPaletteAction::OpenSettings,
+        },
+    ];
+
+    for row in rows.iter().take(MAX_COMMAND_PALETTE_DOWNLOADS) {
+        entries.push(CommandPaletteEntry {
+            label: format!("Jump to {}", row.filename),
+            keywords: vec![
+                "jump".to_string(),
+                "select".to_string(),
+                "download".to_string(),
+                row.url.clone(),
+            ],
+            checked: false,
+            action: CommandPaletteAction::JumpToDownload {
+                id: row.id.clone(),
+                filename: row.filename.clone(),
+            },
+        });
+    }
+
+    for preset in chronophoto_ui::palette::ThemeCatalog::new().all_presets() {
+        entries.push(CommandPaletteEntry {
+            label: format!("Switch Theme: {}", preset.name),
+            keywords: vec![
+                "theme".to_string(),
+                "palette".to_string(),
+                "appearance".to_string(),
+                preset.id.to_string(),
+                preset.name.to_string(),
+            ],
+            checked: preset.id == active_theme_id,
+            action: CommandPaletteAction::SwitchTheme {
+                theme_id: preset.id.to_string(),
+                theme_name: preset.name.to_string(),
+            },
+        });
+    }
+
+    entries
+}
+
+/// Filters [`CommandPaletteEntry`] items by case-insensitive substring match against label or keywords.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn filter_command_palette_entries<'a>(
+    entries: &'a [CommandPaletteEntry],
+    query: &str,
+) -> Vec<&'a CommandPaletteEntry> {
+    let trimmed = query.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return entries.iter().collect();
+    }
+    entries
+        .iter()
+        .filter(|entry| {
+            entry.label.to_ascii_lowercase().contains(&trimmed)
+                || entry
+                    .keywords
+                    .iter()
+                    .any(|kw| kw.to_ascii_lowercase().contains(&trimmed))
+        })
+        .collect()
+}
+
+/// Resolves the [`CommandPaletteAction`] at `index` in `entries`.
+pub fn resolve_command_palette_entry(
+    entries: &[CommandPaletteEntry],
+    index: usize,
+) -> Option<&CommandPaletteAction> {
+    entries.get(index).map(|entry| &entry.action)
+}
+
 /// Primary action triggered by Space or a row's primary button.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrimaryDownloadAction {
@@ -2191,5 +2413,109 @@ mod tests {
         );
         assert_eq!(ctrl.visible_indices().len(), 1);
         assert_eq!(ctrl.visible_row(0).unwrap().id, DownloadId::from("2"));
+    }
+
+    #[test]
+    fn status_bar_telemetry_aggregates_counts_speed_and_workers() {
+        let mut r1 = DownloadRowView::from_record(
+            &make_record("1", "https://example.com/a.bin", DownloadState::Active, 10),
+            None,
+            0,
+            None,
+        );
+        r1.active_workers = 4;
+        r1.bytes_per_sec = 2_048_000;
+
+        let r2 = DownloadRowView::from_record(
+            &make_record("2", "https://example.com/b.bin", DownloadState::Paused, 20),
+            None,
+            0,
+            None,
+        );
+        let r3 = DownloadRowView::from_record(
+            &make_record("3", "https://example.com/c.bin", DownloadState::Completed, 30),
+            None,
+            0,
+            None,
+        );
+        let r4 = DownloadRowView::from_record(
+            &make_record("4", "https://example.com/d.bin", DownloadState::Failed, 40),
+            None,
+            0,
+            None,
+        );
+
+        let empty = compute_status_bar_telemetry(&[], 3);
+        assert_eq!(empty.total_count, 0);
+        assert_eq!(empty.active_workers, 0);
+        assert_eq!(empty.queue_summary(), "QUEUE EMPTY");
+        assert_eq!(empty.speed_summary(), "IDLE");
+        assert_eq!(empty.workers_summary(), "WORKERS 0 · SLOTS 0/3");
+
+        let telemetry = compute_status_bar_telemetry(&[r1, r2, r3, r4], 3);
+        assert_eq!(telemetry.total_count, 4);
+        assert_eq!(telemetry.active_count, 1);
+        assert_eq!(telemetry.paused_count, 1);
+        assert_eq!(telemetry.completed_count, 1);
+        assert_eq!(telemetry.failed_count, 1);
+        assert_eq!(telemetry.active_workers, 4);
+        assert_eq!(telemetry.total_speed, 2_048_000);
+        assert_eq!(
+            telemetry.queue_summary(),
+            "4 TOTAL · 1 ACTIVE · 1 PAUSED · 1 DONE · 1 FAILED"
+        );
+        assert_eq!(telemetry.speed_summary(), format_speed(2_048_000));
+        assert_eq!(telemetry.workers_summary(), "WORKERS 4 · SLOTS 1/3");
+    }
+
+    #[test]
+    fn command_palette_builds_filters_and_resolves_actions() {
+        let r1 = DownloadRowView::from_record(
+            &make_record("dl-1", "https://example.com/ubuntu.iso", DownloadState::Active, 10),
+            None,
+            0,
+            None,
+        );
+        let r2 = DownloadRowView::from_record(
+            &make_record("dl-2", "https://example.com/archive.tar.gz", DownloadState::Paused, 20),
+            None,
+            0,
+            None,
+        );
+
+        let entries = build_command_palette_entries(&[r1, r2], "mica-dark");
+        assert!(entries.iter().any(|e| e.action == CommandPaletteAction::PasteUrlAndProbe));
+        assert!(entries.iter().any(|e| e.action == CommandPaletteAction::PauseAll));
+        assert!(entries.iter().any(|e| e.action == CommandPaletteAction::ResumeAll));
+        assert!(entries.iter().any(|e| e.action == CommandPaletteAction::OpenSettings));
+        assert!(entries.iter().any(|e| {
+            matches!(
+                &e.action,
+                CommandPaletteAction::SwitchTheme { theme_id, .. } if theme_id == "mica-dark"
+            ) && e.checked
+        }));
+        assert!(entries.iter().any(|e| {
+            matches!(
+                &e.action,
+                CommandPaletteAction::JumpToDownload { id, .. } if id == &DownloadId::from("dl-1")
+            )
+        }));
+
+        let filtered_jump = filter_command_palette_entries(&entries, "ubuntu");
+        assert_eq!(filtered_jump.len(), 1);
+        assert!(matches!(
+            &filtered_jump[0].action,
+            CommandPaletteAction::JumpToDownload { id, .. } if id == &DownloadId::from("dl-1")
+        ));
+
+        let filtered_theme = filter_command_palette_entries(&entries, "theme");
+        assert!(!filtered_theme.is_empty());
+        assert!(filtered_theme.iter().all(|e| matches!(e.action, CommandPaletteAction::SwitchTheme { .. })));
+
+        assert_eq!(
+            resolve_command_palette_entry(&entries, 0),
+            Some(&entries[0].action)
+        );
+        assert_eq!(resolve_command_palette_entry(&entries, entries.len() + 5), None);
     }
 }

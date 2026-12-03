@@ -118,6 +118,124 @@ pub(crate) fn format_folder_label(path: &Path) -> String {
     }
 }
 
+/// Pure specification for an in-app [`chronophoto_ui::components::feedback::ToastStack`] notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InAppToastSpec {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub tone: chronophoto_ui::components::shared::AlertTone,
+}
+
+impl InAppToastSpec {
+    /// Converts this specification into a [`chronophoto_ui::components::feedback::ToastItem`].
+    pub(crate) fn into_toast_item(self) -> chronophoto_ui::components::feedback::ToastItem {
+        let mut item = chronophoto_ui::components::feedback::ToastItem::new(self.id, self.title)
+            .tone(self.tone);
+        if let Some(desc) = self.description {
+            item = item.description(desc);
+        }
+        item
+    }
+}
+
+/// Toast emitted when `Browser Capture` sends a URL to `Pre-Flight`.
+pub(crate) fn browser_capture_toast(target: &str) -> InAppToastSpec {
+    InAppToastSpec {
+        id: "browser-capture".to_string(),
+        title: "BROWSER CAPTURE".to_string(),
+        description: Some(format!("Probing {target}")),
+        tone: chronophoto_ui::components::shared::AlertTone::Info,
+    }
+}
+
+/// Toast emitted when clipboard paste-and-probe finds no URL.
+pub(crate) fn clipboard_empty_toast() -> InAppToastSpec {
+    InAppToastSpec {
+        id: "clipboard-empty".to_string(),
+        title: "CLIPBOARD".to_string(),
+        description: Some("Clipboard does not contain a URL.".to_string()),
+        tone: chronophoto_ui::components::shared::AlertTone::Warning,
+    }
+}
+
+/// Toast emitted when `Integrity Checksum` verification passes or fails.
+pub(crate) fn integrity_result_toast(
+    filename: &str,
+    matched: bool,
+    algo_label: &str,
+) -> InAppToastSpec {
+    use chronophoto_ui::components::shared::AlertTone;
+    InAppToastSpec {
+        id: format!("integrity-{filename}"),
+        title: if matched {
+            "CHECKSUM VERIFIED".to_string()
+        } else {
+            "CHECKSUM MISMATCH".to_string()
+        },
+        description: Some(if matched {
+            format!("{filename} matched ({algo_label})")
+        } else {
+            format!("{filename} failed {algo_label} verification")
+        }),
+        tone: if matched {
+            AlertTone::Success
+        } else {
+            AlertTone::Danger
+        },
+    }
+}
+
+/// Toast emitted when a computed checksum is copied to the clipboard.
+pub(crate) fn checksum_copied_toast(algo: &str) -> InAppToastSpec {
+    InAppToastSpec {
+        id: "checksum-copied".to_string(),
+        title: "CHECKSUM COPIED".to_string(),
+        description: Some(format!("{algo} checksum copied to clipboard.")),
+        tone: chronophoto_ui::components::shared::AlertTone::Success,
+    }
+}
+
+/// Toast emitted when `Settings` are saved.
+pub(crate) fn settings_saved_toast() -> InAppToastSpec {
+    InAppToastSpec {
+        id: "settings-saved".to_string(),
+        title: "SETTINGS SAVED".to_string(),
+        description: Some("Preferences updated.".to_string()),
+        tone: chronophoto_ui::components::shared::AlertTone::Success,
+    }
+}
+
+/// Toast emitted when the `Update Channel` detects a newer release.
+pub(crate) fn update_available_toast(version: &str) -> InAppToastSpec {
+    InAppToastSpec {
+        id: "update-available".to_string(),
+        title: format!("UPDATE v{version}"),
+        description: Some("A new Posthaze release is ready.".to_string()),
+        tone: chronophoto_ui::components::shared::AlertTone::Accent,
+    }
+}
+
+/// Toast emitted when a manual update check confirms Posthaze is up to date.
+pub(crate) fn update_up_to_date_toast() -> InAppToastSpec {
+    InAppToastSpec {
+        id: "update-up-to-date".to_string(),
+        title: "UP TO DATE".to_string(),
+        description: Some("You are running the latest version.".to_string()),
+        tone: chronophoto_ui::components::shared::AlertTone::Success,
+    }
+}
+
+/// Toast emitted when switching themes from the `CommandPalette`.
+pub(crate) fn theme_switched_toast(theme_name: &str) -> InAppToastSpec {
+    InAppToastSpec {
+        id: "theme-switched".to_string(),
+        title: "THEME APPLIED".to_string(),
+        description: Some(format!("Switched to {theme_name}.")),
+        tone: chronophoto_ui::components::shared::AlertTone::Info,
+    }
+}
+
 fn escape_xml(input: &str) -> String {
     let mut escaped = String::with_capacity(input.len());
     for ch in input.chars() {
@@ -616,5 +734,45 @@ mod tests {
         );
         let long_path = PathBuf::from(r"D:\Very\Long\Nested\Directory\Structure\Releases");
         assert_eq!(format_folder_label(&long_path), r"...\Releases");
+    }
+
+    #[test]
+    fn builds_in_app_toast_specs_for_transient_events() {
+        use chronophoto_ui::components::shared::AlertTone;
+
+        let browser = super::browser_capture_toast("ubuntu.iso");
+        assert_eq!(browser.id, "browser-capture");
+        assert_eq!(browser.tone, AlertTone::Info);
+        assert!(browser.description.as_deref().unwrap().contains("ubuntu.iso"));
+
+        let clipboard = super::clipboard_empty_toast();
+        assert_eq!(clipboard.id, "clipboard-empty");
+        assert_eq!(clipboard.tone, AlertTone::Warning);
+
+        let pass = super::integrity_result_toast("ubuntu.iso", true, "SHA-256");
+        assert_eq!(pass.tone, AlertTone::Success);
+        assert_eq!(pass.title, "CHECKSUM VERIFIED");
+        assert!(pass.description.as_deref().unwrap().contains("SHA-256"));
+
+        let fail = super::integrity_result_toast("ubuntu.iso", false, "SHA-256");
+        assert_eq!(fail.tone, AlertTone::Danger);
+        assert_eq!(fail.title, "CHECKSUM MISMATCH");
+
+        let copied = super::checksum_copied_toast("BLAKE3");
+        assert_eq!(copied.tone, AlertTone::Success);
+        assert!(copied.description.as_deref().unwrap().contains("BLAKE3"));
+
+        let saved = super::settings_saved_toast();
+        assert_eq!(saved.id, "settings-saved");
+        assert_eq!(saved.tone, AlertTone::Success);
+
+        let update = super::update_available_toast("0.3.0");
+        assert_eq!(update.id, "update-available");
+        assert_eq!(update.tone, AlertTone::Accent);
+        assert!(update.title.contains("0.3.0"));
+
+        let item = update.into_toast_item();
+        assert_eq!(item.id, "update-available");
+        assert_eq!(item.tone, AlertTone::Accent);
     }
 }
