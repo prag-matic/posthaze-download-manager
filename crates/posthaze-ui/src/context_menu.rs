@@ -1,7 +1,9 @@
 //! Right-click context menu for download rows.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use chronophoto_ui::components::menus::{PopupMenu, PopupMenuItem};
 use chronophoto_ui::components::navigation::GridDropdownSurface;
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{RADIUS_BADGE, TYPE_BODY};
@@ -190,6 +192,140 @@ pub(crate) fn build_row_menu_items(row: &DownloadRowView) -> Vec<ContextMenuEntr
     });
 
     items
+}
+
+/// Structured context menu node supporting top-level entries and submenus for [`PopupMenu`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RowMenuNode {
+    Entry(ContextMenuEntry),
+    Submenu {
+        label: &'static str,
+        icon: IconName,
+        items: Vec<ContextMenuEntry>,
+    },
+}
+
+/// Builds the state-aware context menu tree with `File Tools` and `Delete` submenus.
+pub(crate) fn build_row_menu_tree(row: &DownloadRowView) -> Vec<RowMenuNode> {
+    let mut nodes = Vec::new();
+    let mut file_tools = Vec::new();
+    let mut delete_items = Vec::new();
+
+    for entry in build_row_menu_items(row) {
+        match entry {
+            ContextMenuEntry::Item {
+                action:
+                    ContextMenuAction::FileIntegrity
+                    | ContextMenuAction::RenameFile
+                    | ContextMenuAction::MoveTo,
+                ..
+            } => file_tools.push(entry),
+            ContextMenuEntry::Item {
+                action:
+                    ContextMenuAction::RemoveFromList
+                    | ContextMenuAction::DeleteFileAndEntry
+                    | ContextMenuAction::DeleteFilePermanently,
+                ..
+            } => delete_items.push(entry),
+            other => nodes.push(RowMenuNode::Entry(other)),
+        }
+    }
+
+    // Trim trailing separator before appending structured submenus.
+    while matches!(nodes.last(), Some(RowMenuNode::Entry(ContextMenuEntry::Separator))) {
+        nodes.pop();
+    }
+
+    if !file_tools.is_empty() {
+        nodes.push(RowMenuNode::Entry(ContextMenuEntry::Separator));
+        nodes.push(RowMenuNode::Submenu {
+            label: "File Tools",
+            icon: IconName::FolderOpen,
+            items: file_tools,
+        });
+    }
+
+    if !delete_items.is_empty() {
+        nodes.push(RowMenuNode::Entry(ContextMenuEntry::Separator));
+        nodes.push(RowMenuNode::Submenu {
+            label: "Delete",
+            icon: IconName::Trash,
+            items: delete_items,
+        });
+    }
+
+    nodes
+}
+
+fn append_menu_entries<F>(
+    mut menu: PopupMenu,
+    entries: &[ContextMenuEntry],
+    download_id: &DownloadId,
+    on_action: &Arc<F>,
+) -> PopupMenu
+where
+    F: Fn(DownloadId, ContextMenuAction, &mut Window, &mut App) + 'static,
+{
+    for entry in entries {
+        match entry {
+            ContextMenuEntry::Separator => {
+                menu = menu.separator();
+            }
+            ContextMenuEntry::Item {
+                action,
+                label,
+                icon,
+                enabled,
+                danger: _,
+            } => {
+                let id = download_id.clone();
+                let act = *action;
+                let cb = on_action.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(*label)
+                        .icon(*icon)
+                        .disabled(!*enabled)
+                        .on_click(move |_, window, cx| {
+                            cb(id.clone(), act, window, cx);
+                        }),
+                );
+            }
+        }
+    }
+    menu
+}
+
+/// Populates a `chronophoto-ui` [`PopupMenu`] from [`build_row_menu_tree`] with keyboard navigation and submenus.
+pub(crate) fn build_row_popup_menu<F>(
+    mut menu: PopupMenu,
+    row: &DownloadRowView,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    on_action: F,
+) -> PopupMenu
+where
+    F: Fn(DownloadId, ContextMenuAction, &mut Window, &mut App) + 'static,
+{
+    let on_action = Arc::new(on_action);
+    let download_id = row.id.clone();
+    let tree = build_row_menu_tree(row);
+
+    for node in tree {
+        match node {
+            RowMenuNode::Entry(entry) => {
+                menu = append_menu_entries(menu, &[entry], &download_id, &on_action);
+            }
+            RowMenuNode::Submenu { label, icon, items } => {
+                let id = download_id.clone();
+                let cb = on_action.clone();
+                menu = menu.submenu_with_icon(Some(icon.into()), label, window, cx, move |sub, _, _| {
+                    append_menu_entries(sub, &items, &id, &cb)
+                });
+            }
+        }
+    }
+
+    menu.min_w(px(MENU_WIDTH))
 }
 
 /// Clamps the floating menu origin inside the current viewport bounds.
@@ -473,5 +609,27 @@ mod tests {
         );
         assert_eq!(f32::from(clamped.x), 1440.0 - 224.0 - 8.0);
         assert_eq!(f32::from(clamped.y), 900.0 - 260.0 - 8.0);
+    }
+
+    #[::core::prelude::v1::test]
+    fn row_menu_tree_includes_file_and_delete_submenus_for_completed_row() {
+        let row = sample_row(DownloadState::Completed, true, false);
+        let tree = build_row_menu_tree(&row);
+        assert!(tree.iter().any(|node| matches!(
+            node,
+            RowMenuNode::Submenu { label: "File Tools", items, .. }
+            if items.iter().any(|e| matches!(
+                e,
+                ContextMenuEntry::Item { action: ContextMenuAction::FileIntegrity, enabled: true, .. }
+            ))
+        )));
+        assert!(tree.iter().any(|node| matches!(
+            node,
+            RowMenuNode::Submenu { label: "Delete", items, .. }
+            if items.iter().any(|e| matches!(
+                e,
+                ContextMenuEntry::Item { action: ContextMenuAction::DeleteFilePermanently, danger: true, .. }
+            ))
+        )));
     }
 }

@@ -6,22 +6,27 @@ use std::time::{Duration, Instant};
 use chronophoto_ui::components::actions::{GridBoxedButton, GridCellButton};
 use chronophoto_ui::components::forms::GridInputBox;
 use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack, GridSelectionBar};
-use chronophoto_ui::components::navigation::{GridCheckOptionRow, GridDropdownSurface};
+use chronophoto_ui::components::layout::EmptyState;
+use chronophoto_ui::components::menus::{
+    ChronoContextMenuExt as _, ChronoDropdownMenu as _, PopupMenuItem,
+};
+use chronophoto_ui::components::navigation::{
+    GridCheckOptionRow, GridDropdownSurface, ScrollArea, Scrollbar, ScrollbarMode,
+};
 use chronophoto_ui::components::shared::{BadgeTone, CellBorder, ControlSized as _, GridTone};
 use chronophoto_ui::palette::ThemePalette;
 use chronophoto_ui::theme::ChronoAppExt;
-use chronophoto_ui::tokens::{TYPE_BODY, TYPE_DISPLAY, TYPE_HEADER, TYPE_MICRO, TYPE_ROW_PRIMARY};
+use chronophoto_ui::tokens::{TYPE_BODY, TYPE_HEADER, TYPE_MICRO, TYPE_ROW_PRIMARY};
 use gpui_kit::assets::IconName;
-use gpui_kit::base::{Scrollbar, ScrollbarMode};
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, InteractiveElementExt as _, Theme};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use posthaze_engine::{DownloadId, DownloadState};
+use posthaze_engine::{DownloadCategory, DownloadId, DownloadState};
 
 use crate::PosthazeApp;
-use crate::assets::BRAND_LOGO_SVG;
-use crate::context_menu::ContextMenuState;
+use crate::context_menu::build_row_popup_menu;
 use crate::motion::RowMotionSample;
 use crate::view_model::{
     COLLAPSED_INSPECTOR_HEIGHT, DownloadRowView, FilterTab, LayoutProfile,
@@ -34,6 +39,82 @@ const COL_SPEED: f32 = 90.0;
 const COL_ETA: f32 = 64.0;
 const COL_SEGS: f32 = 48.0;
 const COL_ACTIONS: f32 = 148.0;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CategoryFilterOption {
+    pub id: Option<String>,
+    pub label: String,
+    pub count: usize,
+    pub selected: bool,
+}
+
+pub(crate) fn build_category_filter_options(
+    all_rows: &[DownloadRowView],
+    categories: &[DownloadCategory],
+    url_precedence: bool,
+    active_filter: Option<&str>,
+) -> Vec<CategoryFilterOption> {
+    let mut counts = vec![0usize; categories.len()];
+    for row in all_rows {
+        if let Some(eff_id) = row.effective_category_id(categories, url_precedence)
+            && let Some(pos) = categories.iter().position(|c| c.id == eff_id)
+        {
+            counts[pos] += 1;
+        }
+    }
+
+    let mut options = Vec::with_capacity(categories.len() + 1);
+    options.push(CategoryFilterOption {
+        id: None,
+        label: "All categories".to_string(),
+        count: all_rows.len(),
+        selected: active_filter.is_none(),
+    });
+    for (idx, cat) in categories.iter().enumerate() {
+        options.push(CategoryFilterOption {
+            id: Some(cat.id.clone()),
+            label: cat.name.clone(),
+            count: counts[idx],
+            selected: active_filter == Some(cat.id.as_str()),
+        });
+    }
+    options
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EmptyTableStateSpec {
+    pub id: &'static str,
+    pub heading: &'static str,
+    pub description: &'static str,
+    pub icon: IconName,
+    pub action_id: &'static str,
+    pub action_label: &'static str,
+    pub action_icon: IconName,
+}
+
+pub(crate) fn empty_table_state_spec(is_empty_queue: bool) -> EmptyTableStateSpec {
+    if is_empty_queue {
+        EmptyTableStateSpec {
+            id: "downloads-empty-queue",
+            heading: "No downloads in queue",
+            description: "Enter an HTTP or HTTPS URL above, or paste from clipboard",
+            icon: IconName::Download,
+            action_id: "empty-paste",
+            action_label: "Paste URL & Probe",
+            action_icon: IconName::ClipboardPaste,
+        }
+    } else {
+        EmptyTableStateSpec {
+            id: "downloads-empty-filtered",
+            heading: "No matching downloads",
+            description: "Switch queue filter in the left rail or paste a new URL",
+            icon: IconName::Folder,
+            action_id: "empty-show-all",
+            action_label: "Show all downloads",
+            action_icon: IconName::Folder,
+        }
+    }
+}
 
 impl PosthazeApp {
     pub(crate) fn render_toolbar(&self, profile: LayoutProfile, cx: &mut Context<Self>) -> impl IntoElement {
@@ -139,12 +220,8 @@ impl PosthazeApp {
         let palette = cx.chrono().palette;
         let surface_border = palette.surface_border.hsla();
         let surface_header_bg = palette.surface_header_bg.hsla();
-        let surface_selected = palette.surface_selected.hsla();
-        let surface_hover = palette.surface_hover.hsla();
-        let surface_text = palette.surface_text.hsla();
         let surface_muted = palette.surface_muted.hsla();
         let input_bg = palette.input_bg.hsla();
-        let accent = palette.accent.hsla();
         let mono = Theme::global(cx).mono_font_family.clone();
 
         let has_query = !self.search_input.read(cx).value().is_empty();
@@ -155,6 +232,13 @@ impl PosthazeApp {
             .map(|c| c.name.clone())
             .unwrap_or_else(|| "All".to_string());
         let has_cat_filter = self.category_filter.is_some();
+        let category_options = build_category_filter_options(
+            self.queue.all_rows(),
+            &self.queue.categories,
+            self.queue.settings.category_url_rule_precedence,
+            self.category_filter.as_deref(),
+        );
+        let entity = cx.entity().clone();
 
         div()
             .h(px(34.0))
@@ -210,61 +294,35 @@ impl PosthazeApp {
                 ))
             })
             .child(
-                div()
-                    .id("table-category-filter")
-                    .h_full()
-                    .flex_shrink_0()
-                    .px_3()
-                    .border_l_1()
-                    .border_color(surface_border)
-                    .bg(if has_cat_filter {
-                        surface_selected
-                    } else {
-                        surface_header_bg
-                    })
-                    .hover(move |s| s.bg(surface_hover))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .font_family(mono)
-                    .text_size(TYPE_MICRO)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .tooltip(|window, cx| {
-                        Tooltip::new("Filter table by download category").build(window, cx)
-                    })
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.category_filter_dropdown_open = !app.category_filter_dropdown_open;
-                        cx.notify();
-                    }))
-                    .child(
-                        Icon::new(IconName::Folder)
-                            .size(px(14.0))
-                            .text_color(if has_cat_filter {
-                                accent
-                            } else {
-                                surface_muted
-                            }),
-                    )
-                    .child(div().text_color(surface_muted).child("Category:"))
-                    .child(
-                        div()
-                            .text_color(if has_cat_filter {
-                                accent
-                            } else {
-                                surface_text
-                            })
-                            .child(active_cat_label),
-                    )
-                    .child(
-                        Icon::new(if self.category_filter_dropdown_open {
-                            IconName::ChevronUp
-                        } else {
-                            IconName::ChevronDown
-                        })
-                        .size(px(14.0))
-                        .text_color(surface_muted),
-                    ),
+                GridCellButton::new("table-category-filter")
+                    .icon(IconName::Folder)
+                    .label(format!("Category: {active_cat_label}"))
+                    .selected(has_cat_filter)
+                    .tone(GridTone::Surface)
+                    .border(CellBorder::Start)
+                    .tooltip("Filter table by download category")
+                    .dropdown_menu(move |menu, _, _| {
+                        let mut menu = menu.scrollable(true).max_h(px(280.0));
+                        for (idx, opt) in category_options.iter().enumerate() {
+                            if idx == 1 {
+                                menu = menu.separator();
+                            }
+                            let id = opt.id.clone();
+                            let entity = entity.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(format!("{} ({})", opt.label, opt.count))
+                                    .checked(opt.selected)
+                                    .on_click(move |_, _, cx| {
+                                        entity.update(cx, |app, cx| {
+                                            app.category_filter = id.clone();
+                                            app.category_filter_dropdown_open = false;
+                                            cx.notify();
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    }),
             )
             .when(has_cat_filter, |el| {
                 el.child(
@@ -610,88 +668,51 @@ impl PosthazeApp {
         let surface_bg = palette.surface_bg.hsla();
         let surface_header_bg = palette.surface_header_bg.hsla();
         let surface_border = palette.surface_border.hsla();
-        let surface_text = palette.surface_text.hsla();
         let surface_muted = palette.surface_muted.hsla();
-        let accent = palette.accent.hsla();
         let mono = Theme::global(cx).mono_font_family.clone();
 
         let row_count = self.queue.visible_indices().len();
         if row_count == 0 {
+            let spec = empty_table_state_spec(is_empty_queue);
+            let action = if is_empty_queue {
+                GridBoxedButton::new(spec.action_id)
+                    .lg()
+                    .icon(spec.action_icon)
+                    .label(spec.action_label)
+                    .tone(GridTone::Primary)
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.paste_and_probe_from_clipboard(window, cx);
+                    }))
+            } else {
+                GridBoxedButton::new(spec.action_id)
+                    .lg()
+                    .icon(spec.action_icon)
+                    .label(spec.action_label)
+                    .tone(GridTone::Surface)
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.filter = FilterTab::All;
+                        app.category_filter = None;
+                        app.category_filter_dropdown_open = false;
+                        app.search_input.update(cx, |state, cx| {
+                            state.set_value("", window, cx);
+                        });
+                        cx.notify();
+                    }))
+            };
             return div()
                 .flex_1()
                 .flex()
-                .flex_col()
                 .items_center()
                 .justify_center()
-                .gap_3()
+                .p_6()
                 .bg(surface_bg)
-                .child(if is_empty_queue {
-                    svg()
-                        .path(BRAND_LOGO_SVG)
-                        .size(px(36.0))
-                        .text_color(accent)
-                        .into_any_element()
-                } else {
-                    Icon::new(IconName::Download)
-                        .size(px(28.0))
-                        .text_color(surface_muted)
-                        .into_any_element()
-                })
                 .child(
-                    div()
-                        .text_size(TYPE_DISPLAY)
-                        .line_height(px(24.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(surface_text)
-                        .child(if is_empty_queue {
-                            "No downloads in queue"
-                        } else {
-                            "No matching downloads"
-                        }),
+                    EmptyState::new(spec.id, spec.heading)
+                        .icon(spec.icon)
+                        .description(spec.description)
+                        .action(action)
+                        .max_w(px(480.0)),
                 )
-                .child(
-                    div()
-                        .max_w(px(440.0))
-                        .text_center()
-                        .text_size(TYPE_BODY)
-                        .line_height(px(18.0))
-                        .text_color(surface_muted)
-                        .child(if is_empty_queue {
-                            "Enter an HTTP or HTTPS URL above, or paste from clipboard"
-                        } else {
-                            "Switch queue filter in the left rail or paste a new URL"
-                        }),
-                )
-                .when(is_empty_queue, |el| {
-                    el.child(
-                        GridBoxedButton::new("empty-paste")
-                            .lg()
-                            .icon(IconName::ClipboardPaste)
-                            .label("Paste URL & Probe")
-                            .tone(GridTone::Primary)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.paste_and_probe_from_clipboard(window, cx);
-                            })),
-                    )
-                })
-                .when(!is_empty_queue, |el| {
-                    el.child(
-                        GridBoxedButton::new("empty-show-all")
-                            .lg()
-                            .icon(IconName::Folder)
-                            .label("Show all downloads")
-                            .tone(GridTone::Surface)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.filter = FilterTab::All;
-                                app.category_filter = None;
-                                app.category_filter_dropdown_open = false;
-                                app.search_input.update(cx, |state, cx| {
-                                    state.set_value("", window, cx);
-                                });
-                                cx.notify();
-                            })),
-                    )
-                })
                 .into_any_element();
         }
 
@@ -902,6 +923,8 @@ impl PosthazeApp {
         let output_path = row.output_path.clone();
         let open_path = row.output_path.clone();
         let row_state = row.state;
+        let row_for_menu = row.clone();
+        let entity_for_menu = cx.entity().clone();
 
         let failed_tooltip = (row.state == DownloadState::Failed)
             .then(|| row.error_message.clone())
@@ -992,21 +1015,24 @@ impl PosthazeApp {
                 MouseButton::Right,
                 cx.listener({
                     let id_ctx = row.id.clone();
-                    move |app, ev: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
+                    move |app, _ev: &MouseDownEvent, window, cx| {
                         app.focus_handle.focus(window, cx);
                         if !app.queue.is_selected(&id_ctx) {
                             app.queue.select_single(id_ctx.clone());
                             app.load_segments_for(id_ctx.clone(), cx);
                         }
-                        app.context_menu = Some(ContextMenuState {
-                            download_id: id_ctx.clone(),
-                            anchor: ev.position,
-                        });
                         cx.notify();
                     }
                 }),
             )
+            .chrono_context_menu(move |menu, window, cx| {
+                let entity = entity_for_menu.clone();
+                build_row_popup_menu(menu, &row_for_menu, window, cx, move |id, action, window, cx| {
+                    entity.update(cx, |app, cx| {
+                        app.execute_context_menu_action(id, action, window, cx);
+                    });
+                })
+            })
             // 3px selection accent bar + 13px margin = 16px left offset matching header px_4
             .child(div().mr(px(13.0)).h_full().child(GridSelectionBar::new(is_selected)))
             // State + FIFO rank badge
@@ -1345,8 +1371,6 @@ fn render_table_scrubber(
 ) -> impl IntoElement + use<> {
     let surface_border = palette.surface_border.hsla();
     let surface_header_bg = palette.surface_header_bg.hsla();
-    let surface_text = palette.surface_text.hsla();
-    let surface_muted = palette.surface_muted.hsla();
     let accent = palette.accent.hsla();
     let info = palette.info.hsla();
     let danger = palette.danger.hsla();
@@ -1446,38 +1470,9 @@ fn render_table_scrubber(
                 .absolute()
                 .inset_0()
                 .child(
-                    Scrollbar::vertical(scroll_handle)
-                        .viewport_from_layout()
-                        .mode(ScrollbarMode::Always)
-                        .max_fps(60)
-                        .styles(move |s| {
-                            s.track(|t| t.width(px(14.0)).bg(Hsla::transparent_black()))
-                                .track_hover(|t| {
-                                    t.width(px(14.0)).bg(surface_border.opacity(0.28))
-                                })
-                                .track_active(|t| {
-                                    t.width(px(14.0)).bg(surface_border.opacity(0.4))
-                                })
-                                .thumb(|th| {
-                                    th.width(px(6.0))
-                                        .inset(px(2.0))
-                                        .radius(px(1.5))
-                                        .min_length(px(28.0))
-                                        .bg(surface_muted.opacity(0.55))
-                                })
-                                .thumb_hover(|th| {
-                                    th.width(px(8.0))
-                                        .inset(px(2.0))
-                                        .radius(px(1.5))
-                                        .bg(surface_text.opacity(0.85))
-                                })
-                                .thumb_active(|th| {
-                                    th.width(px(8.0))
-                                        .inset(px(2.0))
-                                        .radius(px(1.5))
-                                        .bg(accent)
-                                })
-                        }),
+                    Scrollbar::new(scroll_handle)
+                        .axis(Axis::Vertical)
+                        .mode(ScrollbarMode::Always),
                 ),
         )
 }
@@ -1567,18 +1562,124 @@ impl PosthazeApp {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         GridDropdownSurface::new("table-cat-menu").child(
-                            div()
-                                .id("table-cat-menu-scroll")
+                            ScrollArea::new("table-cat-menu-scroll")
+                                .mode(ScrollbarMode::Scrolling)
                                 .max_h(px(280.0))
-                                .overflow_y_scroll()
-                                .flex()
-                                .flex_col()
-                                .child(all_row)
-                                .child(div().w_full().h(px(1.0)).bg(chrome_border))
-                                .children(cat_rows),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(all_row)
+                                        .child(div().w_full().h(px(1.0)).bg(chrome_border))
+                                        .children(cat_rows),
+                                ),
                         ),
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn empty_table_state_spec_covers_empty_queue_and_filtered_states() {
+        let queue_empty = empty_table_state_spec(true);
+        assert_eq!(queue_empty.id, "downloads-empty-queue");
+        assert_eq!(queue_empty.heading, "No downloads in queue");
+        assert_eq!(
+            queue_empty.description,
+            "Enter an HTTP or HTTPS URL above, or paste from clipboard"
+        );
+        assert_eq!(queue_empty.action_id, "empty-paste");
+        assert_eq!(queue_empty.action_label, "Paste URL & Probe");
+
+        let filtered_empty = empty_table_state_spec(false);
+        assert_eq!(filtered_empty.id, "downloads-empty-filtered");
+        assert_eq!(filtered_empty.heading, "No matching downloads");
+        assert_eq!(
+            filtered_empty.description,
+            "Switch queue filter in the left rail or paste a new URL"
+        );
+        assert_eq!(filtered_empty.action_id, "empty-show-all");
+        assert_eq!(filtered_empty.action_label, "Show all downloads");
+    }
+
+    #[::core::prelude::v1::test]
+    fn category_filter_options_include_all_and_category_counts() {
+        use posthaze_engine::{DownloadCategory, DownloadRecord};
+        use std::path::PathBuf;
+
+        let cats = vec![
+            DownloadCategory {
+                id: "archives".to_string(),
+                name: "Archives".to_string(),
+                extensions: vec!["zip".to_string()],
+                url_patterns: Vec::new(),
+                output_dir: Some(PathBuf::from("C:/Downloads/Archives")),
+                remember_last_folder: false,
+                is_builtin: true,
+                sort_order: 0,
+            },
+            DownloadCategory {
+                id: "videos".to_string(),
+                name: "Videos".to_string(),
+                extensions: vec!["mp4".to_string()],
+                url_patterns: Vec::new(),
+                output_dir: Some(PathBuf::from("C:/Downloads/Videos")),
+                remember_last_folder: false,
+                is_builtin: true,
+                sort_order: 1,
+            },
+        ];
+
+        let mk_row = |id: &str, url: &str| {
+            let record = DownloadRecord {
+                id: DownloadId::from(id.to_string()),
+                url: url.to_string(),
+                final_url: None,
+                output_dir: Some(PathBuf::from("C:/Downloads")),
+                output_path: None,
+                part_path: None,
+                state: DownloadState::Queued,
+                content_length: None,
+                bytes_downloaded: 0,
+                etag: None,
+                last_modified: None,
+                supports_ranges: true,
+                max_workers: 4,
+                sync_on_complete: false,
+                headers: Vec::new(),
+                error_message: None,
+                created_at: 1,
+                updated_at: 1,
+                category_id: None,
+            };
+            DownloadRowView::from_record(&record, None, 0, None)
+        };
+
+        let rows = vec![
+            mk_row("dl-1", "https://example.com/bundle.zip"),
+            mk_row("dl-2", "https://example.com/clip.mp4"),
+        ];
+
+        let opts = build_category_filter_options(&rows, &cats, false, Some("archives"));
+        assert_eq!(opts.len(), 3);
+        assert_eq!(opts[0].id, None);
+        assert_eq!(opts[0].label, "All categories");
+        assert_eq!(opts[0].count, 2);
+        assert!(!opts[0].selected);
+
+        assert_eq!(opts[1].id.as_deref(), Some("archives"));
+        assert_eq!(opts[1].label, "Archives");
+        assert_eq!(opts[1].count, 1);
+        assert!(opts[1].selected);
+
+        assert_eq!(opts[2].id.as_deref(), Some("videos"));
+        assert_eq!(opts[2].label, "Videos");
+        assert_eq!(opts[2].count, 1);
+        assert!(!opts[2].selected);
     }
 }
