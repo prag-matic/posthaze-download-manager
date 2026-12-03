@@ -1025,71 +1025,80 @@ where
         .min_h_0()
         .w_full()
         .flex()
+        .flex_col()
         .overflow_hidden()
         .child(
             div()
-                .w(px(SETTINGS_SIDEBAR_WIDTH))
-                .flex_shrink_0()
-                .h_full()
-                .bg(chrome_bg)
-                .border_r_1()
-                .border_color(chrome_border)
-                .flex()
-                .flex_col()
-                .child(GridSectionHeader::new("SECTIONS").tone(GridTone::Chrome))
-                .children(SettingsTab::ALL.into_iter().map(|tab| {
-                    let active = state.active_tab == tab;
-                    let act = tab_act.clone();
-                    GridNavRow::new(
-                        SharedString::from(format!("settings-tab-{}", tab.label())),
-                        tab.icon(),
-                        tab.label(),
-                    )
-                    .selected(active)
-                    .tone(NavRowTone::SurfaceSelection)
-                    .on_click(move |_, window, cx| {
-                        act(SettingsAction::SelectTab(tab), window, cx);
-                    })
-                })),
-        )
-        .child(
-            ScrollArea::new("settings-scroll-pane")
                 .flex_1()
-                .min_w_0()
-                .h_full()
-                .bg(surface_bg)
+                .min_h_0()
+                .w_full()
+                .flex()
+                .overflow_hidden()
                 .child(
                     div()
-                        .w_full()
-                        .px_5()
-                        .py_4()
+                        .w(px(SETTINGS_SIDEBAR_WIDTH))
+                        .flex_shrink_0()
+                        .h_full()
+                        .bg(chrome_bg)
+                        .border_r_1()
+                        .border_color(chrome_border)
                         .flex()
                         .flex_col()
-                        .gap_4()
+                        .child(GridSectionHeader::new("SECTIONS").tone(GridTone::Chrome))
+                        .children(SettingsTab::ALL.into_iter().map(|tab| {
+                            let active = state.active_tab == tab;
+                            let act = tab_act.clone();
+                            GridNavRow::new(
+                                SharedString::from(format!("settings-tab-{}", tab.label())),
+                                tab.icon(),
+                                tab.label(),
+                            )
+                            .selected(active)
+                            .tone(NavRowTone::SurfaceSelection)
+                            .on_click(move |_, window, cx| {
+                                act(SettingsAction::SelectTab(tab), window, cx);
+                            })
+                        })),
+                )
+                .child(
+                    ScrollArea::new("settings-scroll-pane")
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .bg(surface_bg)
                         .child(
                             div()
-                                .pb_3()
-                                .border_b_1()
-                                .border_color(chrome_border)
+                                .w_full()
+                                .px_5()
+                                .py_4()
                                 .flex()
                                 .flex_col()
-                                .gap_1()
+                                .gap_4()
                                 .child(
                                     div()
-                                        .font_family(mono.clone())
-                                        .text_size(TYPE_HEADING)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(chrome_text)
-                                        .child(state.active_tab.label()),
+                                        .pb_3()
+                                        .border_b_1()
+                                        .border_color(chrome_border)
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .font_family(mono.clone())
+                                                .text_size(TYPE_HEADING)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(chrome_text)
+                                                .child(state.active_tab.label()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(TYPE_BODY)
+                                                .text_color(chrome_muted)
+                                                .child(state.active_tab.subtitle()),
+                                        ),
                                 )
-                                .child(
-                                    div()
-                                        .text_size(TYPE_BODY)
-                                        .text_color(chrome_muted)
-                                        .child(state.active_tab.subtitle()),
-                                ),
-                        )
-                        .child(body),
+                                .child(body),
+                        ),
                 ),
         )
         .when_some(state.error.clone(), |el, err| {
