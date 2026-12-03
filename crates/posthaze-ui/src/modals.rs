@@ -4,12 +4,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chronophoto_ui::components::actions::GridCellButton;
+use chronophoto_ui::components::feedback::Spinner;
 use chronophoto_ui::components::forms::{GridCompactInputRow, GridInputBox};
 use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack, GridStatusDot};
 use chronophoto_ui::components::layout::GridKvRow;
-use chronophoto_ui::components::navigation::GridCheckOptionRow;
+use chronophoto_ui::components::navigation::{
+    Accordion, AccordionItem, AccordionMode, GridCheckOptionRow,
+};
 use chronophoto_ui::components::overlays::{GridModalFooter, ModalBackdrop, ModalPlate};
-use chronophoto_ui::components::shared::{BadgeTone, CellBorder, GridTone};
+use chronophoto_ui::components::shared::{BadgeTone, CellBorder, ControlSized as _, GridTone};
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{
     RADIUS_BADGE, RADIUS_CONTROL, TYPE_BODY, TYPE_HEADING, TYPE_MICRO,
@@ -130,6 +133,7 @@ pub(crate) enum PreflightModalState {
         category_dropdown_open: bool,
         duplicate_match: Option<Box<DuplicateMatch>>,
         recent_folders: Vec<PathBuf>,
+        headers_expanded: bool,
     },
 }
 
@@ -157,8 +161,20 @@ pub(crate) enum FileOpModalState {
     },
 }
 
+pub(crate) fn preflight_options_height(headers_expanded: bool) -> f32 {
+    if headers_expanded { 316.0 } else { 204.0 }
+}
+
+pub(crate) fn preflight_headers_disclosure_title(header_count: usize) -> String {
+    if header_count == 0 {
+        "REQUEST HEADERS".to_string()
+    } else {
+        format!("REQUEST HEADERS ({header_count})")
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn render_preflight_card<F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12>(
+pub(crate) fn render_preflight_card<F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13>(
     state: &PreflightModalState,
     cx: &App,
     show_add_paused: bool,
@@ -175,6 +191,7 @@ pub(crate) fn render_preflight_card<F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11
     on_open_duplicate: F10,
     on_toggle_category_dropdown: F11,
     on_pick_category: F12,
+    on_headers_expand_change: F13,
 ) -> AnyElement
 where
     F1: Fn(&mut Window, &mut App) + Clone + 'static,
@@ -189,6 +206,7 @@ where
     F10: Fn(DuplicateBannerAction, &mut Window, &mut App) + Clone + 'static,
     F11: Fn(&mut Window, &mut App) + 'static,
     F12: Fn(String, &mut Window, &mut App) + Clone + 'static,
+    F13: Fn(bool, &mut Window, &mut App) + Clone + 'static,
 {
     let palette = cx.chrono().palette;
     let chrome_bg = palette.chrome_bg.hsla();
@@ -262,21 +280,9 @@ where
                                     .items_center()
                                     .gap_1p5()
                                     .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .child(
-                                                Icon::new(IconName::LoaderCircle)
-                                                    .size(px(14.0))
-                                                    .text_color(accent),
-                                            )
-                                            .with_animation(
-                                                "preflight-probing-pulse",
-                                                Animation::new(Duration::from_millis(900))
-                                                    .repeat()
-                                                    .with_easing(pulsating_between(0.45, 1.0)),
-                                                |el, delta| el.opacity(delta),
-                                            ),
+                                        Spinner::new("preflight-probing-spinner")
+                                            .sm()
+                                            .accessibility_label("Probing target URL"),
                                     )
                                     .child(
                                         div()
@@ -458,6 +464,7 @@ where
             category_dropdown_open,
             duplicate_match,
             recent_folders,
+            headers_expanded,
         } => {
             let current_dir_text = dir_input.read(cx).value();
             let active_category = categories
@@ -1019,35 +1026,59 @@ where
                             ),
                     )
                     .child(
-                        div()
-                            .pt_1p5()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
+                        Accordion::new("preflight-headers-accordion")
+                            .mode(AccordionMode::Single)
+                            .heading_level(4)
+                            .expanded(if *headers_expanded {
+                                vec!["headers"]
+                            } else {
+                                Vec::new()
+                            })
+                            .on_expand_change(move |keys, window, cx| {
+                                on_headers_expand_change(!keys.is_empty(), window, cx);
+                            })
+                            .item(AccordionItem::new(
+                                "headers",
+                                preflight_headers_disclosure_title(headers.len()),
                                 div()
-                                    .font_family(mono)
-                                    .text_size(TYPE_MICRO)
-                                    .text_color(chrome_muted)
-                                    .child("REQUEST HEADERS"),
-                            )
-                            .when_some(header_summary, |el, summary| {
-                                el.child(
-                                    div()
-                                        .id("preflight-headers-badge")
-                                        .tooltip(move |window, cx| {
-                                            gpui_kit::component::tooltip::Tooltip::new(
-                                                summary.clone(),
-                                            )
-                                            .build(window, cx)
-                                        })
-                                        .child(GridBadge::new("cURL").tone(BadgeTone::Accent)),
-                                )
-                            }),
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .when_some(header_summary, |el, summary| {
+                                        el.child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    div()
+                                                        .font_family(mono)
+                                                        .text_size(TYPE_MICRO)
+                                                        .text_color(chrome_muted)
+                                                        .child("Captured / custom headers active"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("preflight-headers-badge")
+                                                        .tooltip(move |window, cx| {
+                                                            gpui_kit::component::tooltip::Tooltip::new(
+                                                                summary.clone(),
+                                                            )
+                                                            .build(window, cx)
+                                                        })
+                                                        .child(
+                                                            GridBadge::new("cURL")
+                                                                .tone(BadgeTone::Accent),
+                                                        ),
+                                                ),
+                                        )
+                                    })
+                                    .child(compact_input_row("COOKIE", cookie_input))
+                                    .child(compact_input_row("REFERER", referer_input))
+                                    .child(compact_input_row("AGENT", user_agent_input)),
+                            )),
                     )
-                    .child(compact_input_row("COOKIE", cookie_input))
-                    .child(compact_input_row("REFERER", referer_input))
-                    .child(compact_input_row("AGENT", user_agent_input))
                 }),
                 )
                 .child(div().w_full().h(px(1.0)).bg(chrome_border))
@@ -1353,20 +1384,29 @@ where
                         .truncate()
                         .child(filename.clone()),
                 )
-                .child(compact_input_row_with_action(
-                    "EXPECT",
-                    expected_input,
-                    Some(
-                        GridCellButton::new("hash-paste-expected")
-                            .icon(IconName::Clipboard)
-                            .label("PASTE")
-                            .tooltip("Paste expected SHA-256 / SHA-512 / MD5 / CRC32 / BLAKE3 hash")
-                            .tone(GridTone::Chrome)
-                            .border(CellBorder::Start)
-                            .on_click(move |_, window, cx| on_paste_expected(window, cx))
-                            .into_any_element(),
-                    ),
-                ))
+                .child(
+                    Accordion::new("integrity-expected-accordion")
+                        .mode(AccordionMode::Single)
+                        .heading_level(4)
+                        .item(AccordionItem::new(
+                            "expected-digest",
+                            "EXPECTED CHECKSUM",
+                            compact_input_row_with_action(
+                                "EXPECT",
+                                expected_input,
+                                Some(
+                                    GridCellButton::new("hash-paste-expected")
+                                        .icon(IconName::Clipboard)
+                                        .label("PASTE")
+                                        .tooltip("Paste expected SHA-256 / SHA-512 / MD5 / CRC32 / BLAKE3 hash")
+                                        .tone(GridTone::Chrome)
+                                        .border(CellBorder::Start)
+                                        .on_click(move |_, window, cx| on_paste_expected(window, cx))
+                                        .into_any_element(),
+                                ),
+                            ),
+                        )),
+                )
                 .when_some(error.clone(), |el, err| {
                     el.child(
                         div()
@@ -1396,10 +1436,21 @@ where
                             .border_1()
                             .border_color(chrome_border)
                             .rounded(RADIUS_CONTROL)
-                            .font_family(mono)
-                            .text_size(TYPE_MICRO)
-                            .text_color(accent)
-                            .child("Computing SHA-256, BLAKE3, SHA-512, MD5, and CRC32 digests..."),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Spinner::new("integrity-hashing-spinner")
+                                    .sm()
+                                    .accessibility_label("Computing file checksums"),
+                            )
+                            .child(
+                                div()
+                                    .font_family(mono)
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(accent)
+                                    .child("Computing SHA-256, BLAKE3, SHA-512, MD5, and CRC32 digests..."),
+                            ),
                     )
                 })
                 .footer(footer)
@@ -2150,7 +2201,28 @@ pub(crate) fn labeled_input(
 mod tests {
     use std::path::PathBuf;
 
-    use super::{folder_paths_equal, format_folder_entry_label, split_filename_extension};
+    use super::{
+        folder_paths_equal, format_folder_entry_label, preflight_headers_disclosure_title,
+        preflight_options_height, split_filename_extension,
+    };
+
+    #[test]
+    fn preflight_options_height_expands_for_headers_disclosure() {
+        let collapsed = preflight_options_height(false);
+        let expanded = preflight_options_height(true);
+        assert!(expanded > collapsed);
+        assert_eq!(collapsed, 204.0);
+        assert_eq!(expanded, 316.0);
+    }
+
+    #[test]
+    fn preflight_headers_disclosure_title_reflects_header_count() {
+        assert_eq!(preflight_headers_disclosure_title(0), "REQUEST HEADERS");
+        assert_eq!(
+            preflight_headers_disclosure_title(3),
+            "REQUEST HEADERS (3)"
+        );
+    }
 
     #[test]
     fn splits_standard_and_edge_case_extensions() {
