@@ -27,8 +27,8 @@ use crate::bridge::{EngineBridge, EngineCommand};
 use crate::curl_parser::{find_header_value, set_or_remove_header};
 use crate::modals::{
     ConfirmAction, DuplicateBannerAction, DuplicateMatch, PreflightModalState, PreflightTab,
-    category_dropdown_extra_height, folder_dropdown_extra_height, render_confirm_modal,
-    render_preflight_card, split_filename_extension,
+    category_dropdown_extra_height, folder_dropdown_extra_height, preflight_options_height,
+    render_confirm_modal, render_preflight_card, split_filename_extension,
 };
 use crate::notifications::ToastRequest;
 use crate::platform_hooks::open_file_in_shell;
@@ -318,6 +318,7 @@ impl PreflightWindow {
             category_dropdown_open: false,
             duplicate_match: None,
             recent_folders: Vec::new(),
+            headers_expanded: false,
         };
         self.sync_height(window);
 
@@ -385,6 +386,7 @@ impl PreflightWindow {
                 category_dropdown_open,
                 duplicate_match,
                 recent_folders,
+                headers_expanded,
                 ..
             } => match active_tab {
                 PreflightTab::General => {
@@ -400,7 +402,7 @@ impl PreflightWindow {
                     }
                     h
                 }
-                PreflightTab::Options => 272.0,
+                PreflightTab::Options => preflight_options_height(*headers_expanded),
             },
         };
         window.resize(size(px(460.0), px(target_h)));
@@ -956,6 +958,7 @@ impl Render for PreflightWindow {
         let entity_open_dup = cx.entity().clone();
         let entity_toggle_cat = cx.entity().clone();
         let entity_pick_cat = cx.entity().clone();
+        let entity_toggle_headers = cx.entity().clone();
 
         let card = render_preflight_card(
             &self.state,
@@ -1094,6 +1097,18 @@ impl Render for PreflightWindow {
                                 st.set_value(value, window, cx);
                             });
                         }
+                        win.sync_height(window);
+                        cx.notify();
+                    }
+                });
+            },
+            move |expanded, window, cx| {
+                entity_toggle_headers.update(cx, |win, cx| {
+                    if let PreflightModalState::Resolved {
+                        headers_expanded, ..
+                    } = &mut win.state
+                    {
+                        *headers_expanded = expanded;
                         win.sync_height(window);
                         cx.notify();
                     }
