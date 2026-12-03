@@ -2,14 +2,20 @@
 
 use std::path::PathBuf;
 
-use chronophoto_ui::components::actions::{GridBoxedButton, GridCellButton};
-use chronophoto_ui::components::forms::GridInputBox;
-use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack, GridSelectionBar};
-use chronophoto_ui::components::layout::{GridKvRow, GridSectionHeader};
-use chronophoto_ui::components::navigation::GridNavRow;
+use chronophoto_ui::components::actions::{
+    GridBoxedButton, GridCellButton, SegmentItem, SegmentedControl, SegmentedSelectionMode,
+};
+use chronophoto_ui::components::forms::{
+    GridInputBox, NumberInput, Select, SelectOption, SelectState, Switch,
+};
+use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack};
+use chronophoto_ui::components::layout::GridKvRow;
+use chronophoto_ui::components::navigation::{
+    Accordion, AccordionItem, AccordionMode, TabItem, Tabs, TabsVariant,
+};
 use chronophoto_ui::components::overlays::GridModalFooter;
 use chronophoto_ui::components::shared::{
-    BadgeTone, CellBorder, ControlSized as _, GridTone, NavRowTone,
+    BadgeTone, CellBorder, ControlSized as _, GridTone,
 };
 use chronophoto_ui::palette::{
     ACCENT_PRESETS, BUILTIN_THEME_PRESETS, ThemeBadge, ThemeCatalog, ThemePreset,
@@ -32,10 +38,6 @@ use posthaze_engine::{
 
 use crate::modals::labeled_input;
 use crate::updater::UpdateState;
-
-/// Width of the left navigation sidebar in the standalone Settings window (shared with `TitleBar`
-/// so the vertical hairline divider runs cleanly from titlebar into sidebar).
-pub(crate) const SETTINGS_SIDEBAR_WIDTH: f32 = 176.0;
 
 /// Navigation tabs inside the Settings window (`General`, `Downloads`, `Network`, `Appearance`,
 /// `Integrations`, `System`).
@@ -285,6 +287,8 @@ pub(crate) struct SettingsModalState {
     pub cat_dir_input: Entity<InputState>,
     pub cat_filter_input: Entity<InputState>,
     pub cat_rule_test_input: Entity<InputState>,
+    pub proxy_mode_select: Entity<SelectState<ProxyMode>>,
+    pub category_select: Entity<SelectState<String>>,
     pub categories: Vec<DownloadCategory>,
     pub selected_category_id: String,
     pub cat_picker_open: bool,
@@ -397,6 +401,16 @@ impl SettingsModalState {
         let cat_rule_test_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Test filename or URL (e.g. ubuntu-24.04.iso)")
         });
+        let proxy_mode_select = cx.new(|cx| {
+            let mut st = SelectState::new(cx);
+            st.set_selected(Some(draft.proxy_mode), cx);
+            st
+        });
+        let category_select = cx.new(|cx| {
+            let mut st = SelectState::new(cx);
+            st.set_selected(Some(selected_category_id.clone()), cx);
+            st
+        });
         let browser_statuses = crate::browser_integration::query_browser_statuses();
 
         Self {
@@ -416,6 +430,8 @@ impl SettingsModalState {
             cat_dir_input,
             cat_filter_input,
             cat_rule_test_input,
+            proxy_mode_select,
+            category_select,
             categories,
             selected_category_id,
             cat_picker_open: false,
@@ -523,6 +539,9 @@ impl SettingsModalState {
         self.cat_dir_input.update(cx, |st, cx| {
             st.set_value(dir_str, window, cx);
         });
+        self.category_select.update(cx, |st, cx| {
+            st.set_selected(Some(self.selected_category_id.clone()), cx);
+        });
     }
 
     /// Returns a live preview snapshot of `self.categories` incorporating unsaved input edits.
@@ -569,7 +588,12 @@ impl SettingsModalState {
     pub fn handle_action(&mut self, action: SettingsAction, window: &mut Window, cx: &mut App) {
         match action {
             SettingsAction::SelectTab(tab) => self.active_tab = tab,
-            SettingsAction::SetProxyMode(mode) => self.draft.proxy_mode = mode,
+            SettingsAction::SetProxyMode(mode) => {
+                self.draft.proxy_mode = mode;
+                self.proxy_mode_select.update(cx, |st, cx| {
+                    st.set_selected(Some(mode), cx);
+                });
+            }
             SettingsAction::SetSpeedPreset(kib) => {
                 self.speed_limit_input.update(cx, |st, cx| {
                     st.set_value(kib.to_string(), window, cx);
@@ -589,10 +613,6 @@ impl SettingsModalState {
             }
             SettingsAction::ToggleSetFileTimeFromServer => {
                 self.draft.set_file_time_from_server = !self.draft.set_file_time_from_server;
-            }
-            SettingsAction::ToggleCategoryPicker => {
-                self.sync_selected_category_from_inputs(cx);
-                self.cat_picker_open = !self.cat_picker_open;
             }
             SettingsAction::SelectCategory(id) => {
                 self.sync_selected_category_from_inputs(cx);
@@ -774,14 +794,10 @@ impl SettingsModalState {
             SettingsAction::SetTableDensity(density) => {
                 self.draft.ui_table_density = density;
             }
-            SettingsAction::ToggleSpeedCol => {
-                self.draft.ui_show_speed_col = !self.draft.ui_show_speed_col;
-            }
-            SettingsAction::ToggleEtaCol => {
-                self.draft.ui_show_eta_col = !self.draft.ui_show_eta_col;
-            }
-            SettingsAction::ToggleSegsCol => {
-                self.draft.ui_show_segs_col = !self.draft.ui_show_segs_col;
+            SettingsAction::SetVisibleColumns { speed, eta, segs } => {
+                self.draft.ui_show_speed_col = speed;
+                self.draft.ui_show_eta_col = eta;
+                self.draft.ui_show_segs_col = segs;
             }
             SettingsAction::ToggleToolbarLabels => {
                 self.draft.ui_show_toolbar_labels = !self.draft.ui_show_toolbar_labels;
@@ -915,7 +931,6 @@ pub(crate) enum SettingsAction {
     ToggleAutoCategorize,
     ToggleCategoryUrlPrecedence,
     ToggleSetFileTimeFromServer,
-    ToggleCategoryPicker,
     SelectCategory(String),
     NewCategory,
     DeleteSelectedCategory,
@@ -944,9 +959,7 @@ pub(crate) enum SettingsAction {
     InstallUpdate,
     OpenReleaseNotes(String),
     SetTableDensity(TableDensity),
-    ToggleSpeedCol,
-    ToggleEtaCol,
-    ToggleSegsCol,
+    SetVisibleColumns { speed: bool, eta: bool, segs: bool },
     ToggleToolbarLabels,
     ToggleScrollbarMinimap,
     ToggleTitlebarTelemetry,
@@ -1001,6 +1014,8 @@ where
         }
     };
 
+    let tab_act = on_action.clone();
+
     div()
         .flex_1()
         .min_h_0()
@@ -1010,73 +1025,60 @@ where
         .overflow_hidden()
         .child(
             div()
+                .w_full()
+                .bg(chrome_bg)
+                .px_4()
+                .child(
+                    Tabs::new("settings-tabs")
+                        .variant(TabsVariant::Line)
+                        .md()
+                        .wrap(true)
+                        .selected(state.active_tab)
+                        .items(SettingsTab::ALL.into_iter().map(|tab| {
+                            TabItem::new(tab, tab.label()).icon(tab.icon())
+                        }))
+                        .on_change(move |tab, window, cx| {
+                            tab_act(SettingsAction::SelectTab(*tab), window, cx);
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .id("settings-scroll-pane")
                 .flex_1()
                 .min_h_0()
+                .w_full()
+                .bg(surface_bg)
+                .px_5()
+                .py_4()
+                .overflow_y_scroll()
                 .flex()
+                .flex_col()
+                .gap_4()
                 .child(
                     div()
-                        .w(px(SETTINGS_SIDEBAR_WIDTH))
-                        .flex_shrink_0()
-                        .h_full()
-                        .bg(chrome_bg)
-                        .border_r_1()
+                        .pb_3()
+                        .border_b_1()
                         .border_color(chrome_border)
                         .flex()
                         .flex_col()
-                        .child(GridSectionHeader::new("SECTIONS").tone(GridTone::Chrome))
-                        .children(SettingsTab::ALL.into_iter().map(|tab| {
-                            let active = state.active_tab == tab;
-                            let act = on_action.clone();
-                            GridNavRow::new(
-                                SharedString::from(format!("settings-tab-{}", tab.label())),
-                                tab.icon(),
-                                tab.label(),
-                            )
-                            .selected(active)
-                            .tone(NavRowTone::SurfaceSelection)
-                            .on_click(move |_, window, cx| {
-                                act(SettingsAction::SelectTab(tab), window, cx);
-                            })
-                        })),
-                )
-                .child(
-                    div()
-                        .id("settings-scroll-pane")
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .bg(surface_bg)
-                        .px_5()
-                        .py_4()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
+                        .gap_1()
                         .child(
                             div()
-                                .pb_3()
-                                .border_b_1()
-                                .border_color(chrome_border)
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .font_family(mono.clone())
-                                        .text_size(TYPE_HEADING)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(chrome_text)
-                                        .child(state.active_tab.label()),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(TYPE_BODY)
-                                        .text_color(chrome_muted)
-                                        .child(state.active_tab.subtitle()),
-                                ),
+                                .font_family(mono.clone())
+                                .text_size(TYPE_HEADING)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(chrome_text)
+                                .child(state.active_tab.label()),
                         )
-                        .child(body),
-                ),
+                        .child(
+                            div()
+                                .text_size(TYPE_BODY)
+                                .text_color(chrome_muted)
+                                .child(state.active_tab.subtitle()),
+                        ),
+                )
+                .child(body),
         )
         .when_some(state.error.clone(), |el, err| {
             el.child(
@@ -1127,10 +1129,29 @@ where
         .into_any_element()
 }
 
-fn settings_section(title: &'static str, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
+fn settings_rows_panel(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
     let palette = cx.chrono().palette;
     let chrome_elevated = palette.chrome_elevated.hsla();
     let chrome_border = palette.chrome_border.hsla();
+
+    div()
+        .w_full()
+        .bg(chrome_elevated.opacity(0.45))
+        .border_1()
+        .border_color(chrome_border)
+        .flex()
+        .flex_col()
+        .children(rows.into_iter().enumerate().map(|(idx, row)| {
+            div()
+                .w_full()
+                .when(idx > 0, |el| el.border_t_1().border_color(chrome_border))
+                .child(row)
+        }))
+        .into_any_element()
+}
+
+fn settings_section(title: &'static str, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
+    let palette = cx.chrono().palette;
     let chrome_muted = palette.chrome_muted.hsla();
     let mono = Theme::global(cx).mono_font_family.clone();
 
@@ -1148,21 +1169,7 @@ fn settings_section(title: &'static str, rows: Vec<AnyElement>, cx: &App) -> Any
                 .text_color(chrome_muted)
                 .child(title),
         )
-        .child(
-            div()
-                .w_full()
-                .bg(chrome_elevated.opacity(0.45))
-                .border_1()
-                .border_color(chrome_border)
-                .flex()
-                .flex_col()
-                .children(rows.into_iter().enumerate().map(|(idx, row)| {
-                    div()
-                        .w_full()
-                        .when(idx > 0, |el| el.border_t_1().border_color(chrome_border))
-                        .child(row)
-                })),
-        )
+        .child(settings_rows_panel(rows, cx))
         .into_any_element()
 }
 
@@ -1265,41 +1272,6 @@ fn segmented_track(cx: &App) -> Div {
         .items_center()
 }
 
-fn compact_input(
-    state: &Entity<InputState>,
-    width: Pixels,
-    unit: Option<&'static str>,
-    cx: &App,
-) -> impl IntoElement {
-    let palette = cx.chrono().palette;
-    let mono = Theme::global(cx).mono_font_family.clone();
-    div()
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .child(
-            div()
-                .w(width)
-                .h(px(30.0))
-                .px_2p5()
-                .bg(palette.input_bg.hsla())
-                .border_1()
-                .border_color(palette.chrome_border.hsla())
-                .flex()
-                .items_center()
-                .child(GridInputBox::new(state).framed(false)),
-        )
-        .when_some(unit, |el, u| {
-            el.child(
-                div()
-                    .font_family(mono)
-                    .text_size(TYPE_MICRO)
-                    .text_color(palette.chrome_muted.hsla())
-                    .child(u),
-            )
-        })
-}
-
 fn toggle_row<F>(
     id: &'static str,
     title: &'static str,
@@ -1339,10 +1311,6 @@ where
     let surface_hover = palette.surface_hover.hsla();
     let chrome_text = palette.chrome_text.hsla();
     let chrome_muted = palette.chrome_muted.hsla();
-    let chrome_border = palette.chrome_border.hsla();
-    let chrome_elevated = palette.chrome_elevated.hsla();
-    let accent = palette.accent.hsla();
-    let accent_fg = palette.accent_foreground.hsla();
 
     div()
         .id(id)
@@ -1353,9 +1321,7 @@ where
         .items_center()
         .justify_between()
         .gap_4()
-        .cursor_pointer()
         .hover(move |s| s.bg(surface_hover))
-        .on_click(move |_, window, cx| on_action(action.clone(), window, cx))
         .child(
             div()
                 .flex_1()
@@ -1368,7 +1334,7 @@ where
                         .text_size(TYPE_BODY)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(chrome_text)
-                        .child(title),
+                        .child(title.clone()),
                 )
                 .child(
                     div()
@@ -1379,50 +1345,12 @@ where
                 ),
         )
         .child(
-            div()
-                .w(px(34.0))
-                .h(px(18.0))
-                .p(px(2.0))
-                .rounded(px(9.0))
-                .flex_shrink_0()
-                .border_1()
-                .border_color(if checked { accent } else { chrome_border })
-                .bg(if checked { accent } else { chrome_elevated })
-                .flex()
-                .items_center()
-                .when(checked, |el| el.justify_end())
-                .child(
-                    div()
-                        .w(px(12.0))
-                        .h(px(12.0))
-                        .rounded(px(6.0))
-                        .bg(if checked { accent_fg } else { chrome_muted }),
-                ),
+            Switch::new(SharedString::from(format!("{id}-switch")))
+                .checked(checked)
+                .accessibility_label(title)
+                .on_change(move |_, window, cx| on_action(action.clone(), window, cx)),
         )
         .into_any_element()
-}
-
-fn choice_btn<F>(
-    id: &'static str,
-    label: &'static str,
-    selected: bool,
-    action: SettingsAction,
-    on_action: F,
-) -> impl IntoElement
-where
-    F: Fn(SettingsAction, &mut Window, &mut App) + 'static,
-{
-    let tone = if selected {
-        GridTone::Primary
-    } else {
-        GridTone::Chrome
-    };
-    GridCellButton::new(id)
-        .label(label)
-        .tone(tone)
-        .border(CellBorder::End)
-        .compact(true)
-        .on_click(move |_, window, cx| on_action(action.clone(), window, cx))
 }
 
 fn preset_btn<F>(
@@ -1601,27 +1529,7 @@ where
         }
     };
 
-    let cat_filter_query = state.cat_filter_input.read(cx).value().trim().to_ascii_lowercase();
-    let filtered_cats: Vec<_> = live_cats
-        .iter()
-        .filter(|cat| {
-            if cat_filter_query.is_empty() {
-                return true;
-            }
-            cat.name.to_ascii_lowercase().contains(&cat_filter_query)
-                || cat
-                    .extensions
-                    .iter()
-                    .any(|ext| ext.contains(&cat_filter_query))
-                || cat
-                    .url_patterns
-                    .iter()
-                    .any(|pat| pat.contains(&cat_filter_query))
-        })
-        .cloned()
-        .collect();
     let total_cat_count = live_cats.len();
-    let shown_cat_count = filtered_cats.len();
     let selected_rule_count = selected_cat.extensions.len() + selected_cat.url_patterns.len();
     let selector_summary = if is_general {
         format!("Catch-all · {total_cat_count} total")
@@ -1632,13 +1540,6 @@ where
         )
     } else {
         format!("{selected_rule_count} rules · {total_cat_count} total")
-    };
-    let cat_role_tag = if is_general {
-        "Fallback"
-    } else if selected_cat.is_builtin {
-        "Built-in"
-    } else {
-        "Custom"
     };
 
     let committed_cat = state
@@ -1657,7 +1558,6 @@ where
     let chrome_border = palette.chrome_border.hsla();
     let chrome_text = palette.chrome_text.hsla();
     let chrome_muted = palette.chrome_muted.hsla();
-    let surface_selected = palette.surface_selected.hsla();
     let surface_hover = palette.surface_hover.hsla();
     let input_bg = palette.input_bg.hsla();
     let accent = palette.accent.hsla();
@@ -1912,90 +1812,68 @@ where
                         .flex()
                         .flex_col()
                         .overflow_hidden()
-                        // Top Category Selector Bar: Full-width picker trigger + crisp right actions
+                        // Top Category Selector Bar: Select picker + crisp right actions
                         .child(
                             div()
-                                .h(px(36.0))
+                                .min_h(px(36.0))
                                 .w_full()
                                 .bg(chrome_elevated)
                                 .border_b_1()
                                 .border_color(chrome_border)
+                                .px_2()
+                                .py_1()
                                 .flex()
                                 .items_center()
+                                .gap_2()
                                 .child(
                                     div()
-                                        .id("settings-cat-selector")
                                         .flex_1()
                                         .min_w_0()
-                                        .h_full()
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(surface_hover))
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .on_click(move |_, window, cx| {
-                                            picker_toggle_action(
-                                                SettingsAction::ToggleCategoryPicker,
-                                                window,
-                                                cx,
-                                            );
+                                        .child({
+                                            let cat_select_act = picker_toggle_action.clone();
+                                            Select::new(&state.category_select)
+                                                .id("settings-cat-select")
+                                                .md()
+                                                .w_full()
+                                                .accessibility_label("Download Category")
+                                                .options(state.categories.iter().map(|cat| {
+                                                    let mut opt = SelectOption::new(
+                                                        cat.id.clone(),
+                                                        cat.name.clone(),
+                                                    );
+                                                    if let Some(ref dir) = cat.output_dir {
+                                                        opt = opt.description(
+                                                            dir.to_string_lossy().to_string(),
+                                                        );
+                                                    } else if cat.id == GENERAL_CATEGORY_ID {
+                                                        opt = opt.description(
+                                                            "Built-in fallback category",
+                                                        );
+                                                    }
+                                                    opt
+                                                }))
+                                                .on_change(move |selected, window, cx| {
+                                                    if let Some(id) = selected {
+                                                        cat_select_act(
+                                                            SettingsAction::SelectCategory(id),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }
+                                                })
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .font_family(mono.clone())
+                                        .text_size(px(10.0))
+                                        .text_color(if active_conflicts.is_empty() {
+                                            chrome_muted
+                                        } else {
+                                            accent
                                         })
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .h_full()
-                                                .flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .pr_2()
-                                                .child(GridSelectionBar::new(true))
-                                                .child(
-                                                    Icon::new(IconName::Folder)
-                                                        .size(px(13.0))
-                                                        .text_color(chrome_muted),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_size(TYPE_BODY)
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(chrome_text)
-                                                        .truncate()
-                                                        .child(selected_cat.name.clone()),
-                                                )
-                                                .child(
-                                                    GridBadge::new(cat_role_tag)
-                                                        .tone(BadgeTone::Muted),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .pr_2p5()
-                                                .flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .font_family(mono.clone())
-                                                        .text_size(px(10.0))
-                                                        .text_color(if active_conflicts.is_empty() {
-                                                            chrome_muted
-                                                        } else {
-                                                            accent
-                                                        })
-                                                        .child(selector_summary),
-                                                )
-                                                .child(
-                                                    Icon::new(if state.cat_picker_open {
-                                                        IconName::ChevronUp
-                                                    } else {
-                                                        IconName::ChevronDown
-                                                    })
-                                                    .size(px(13.0))
-                                                    .text_color(chrome_muted),
-                                                ),
-                                        ),
+                                        .child(selector_summary),
                                 )
                                 .child(
                                     div()
@@ -2054,215 +1932,6 @@ where
                                         ),
                                 ),
                         )
-                        // Expandable Searchable Picker Drawer: handles 10..200 categories at full width
-                        .when(state.cat_picker_open, |el| {
-                            el.child(
-                                div()
-                                    .w_full()
-                                    .border_b_1()
-                                    .border_color(chrome_border)
-                                    .bg(chrome_elevated.opacity(0.45))
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .h(px(30.0))
-                                            .w_full()
-                                            .px_2p5()
-                                            .bg(input_bg)
-                                            .border_b_1()
-                                            .border_color(chrome_border)
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                Icon::new(IconName::Search)
-                                                    .size(px(12.0))
-                                                    .text_color(chrome_muted),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .text_size(TYPE_MICRO)
-                                                    .child(
-                                                        GridInputBox::new(&state.cat_filter_input)
-                                                            .framed(false),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .font_family(mono.clone())
-                                                    .text_size(px(10.0))
-                                                    .text_color(chrome_muted)
-                                                    .child(format!(
-                                                        "{shown_cat_count}/{total_cat_count}"
-                                                    )),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("settings-cat-picker-list")
-                                            .w_full()
-                                            .max_h(px(192.0))
-                                            .overflow_y_scroll()
-                                            .flex()
-                                            .flex_col()
-                                            .when(filtered_cats.is_empty(), |list| {
-                                                list.child(
-                                                    div()
-                                                        .px_3()
-                                                        .py_3()
-                                                        .font_family(mono.clone())
-                                                        .text_size(TYPE_MICRO)
-                                                        .text_color(chrome_muted)
-                                                        .child("No matching categories"),
-                                                )
-                                            })
-                                            .children(filtered_cats.into_iter().enumerate().map(
-                                                |(idx, cat)| {
-                                                    let is_sel =
-                                                        cat.id == state.selected_category_id;
-                                                    let cat_id = cat.id.clone();
-                                                    let act = on_action.clone();
-                                                    let has_conflict = cat
-                                                        .extensions
-                                                        .iter()
-                                                        .any(|e| conflicts.contains_key(e));
-                                                    let rule_preview = if cat.id
-                                                        == GENERAL_CATEGORY_ID
-                                                    {
-                                                        "Fallback for unmatched downloads"
-                                                            .to_string()
-                                                    } else {
-                                                        let mut parts: Vec<String> = cat
-                                                            .extensions
-                                                            .iter()
-                                                            .cloned()
-                                                            .chain(cat.url_patterns.iter().cloned())
-                                                            .collect();
-                                                        if parts.is_empty() {
-                                                            "No rules configured".to_string()
-                                                        } else {
-                                                            let total_parts = parts.len();
-                                                            parts.truncate(4);
-                                                            if total_parts > 4 {
-                                                                format!(
-                                                                    "{} (+{})",
-                                                                    parts.join(", "),
-                                                                    total_parts - 4
-                                                                )
-                                                            } else {
-                                                                parts.join(", ")
-                                                            }
-                                                        }
-                                                    };
-                                                    let role = if cat.id == GENERAL_CATEGORY_ID {
-                                                        "Fallback"
-                                                    } else if cat.is_builtin {
-                                                        "Built-in"
-                                                    } else {
-                                                        "Custom"
-                                                    };
-                                                    div()
-                                                        .id(("settings-cat-row", idx))
-                                                        .h(px(30.0))
-                                                        .w_full()
-                                                        .flex_shrink_0()
-                                                        .border_b_1()
-                                                        .border_color(chrome_border)
-                                                        .bg(if is_sel {
-                                                            surface_selected
-                                                        } else {
-                                                            Hsla::transparent_black()
-                                                        })
-                                                        .hover(move |s| s.bg(surface_hover))
-                                                        .cursor_pointer()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_between()
-                                                        .gap_3()
-                                                        .on_click(move |_, window, cx| {
-                                                            act(
-                                                                SettingsAction::SelectCategory(
-                                                                    cat_id.clone(),
-                                                                ),
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        })
-                                                        .child(
-                                                            div()
-                                                                .flex()
-                                                                .items_center()
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .h_full()
-                                                                .gap_3()
-                                                                .child(GridSelectionBar::new(is_sel))
-                                                                .child(
-                                                                    div()
-                                                                        .w(px(124.0))
-                                                                        .flex_shrink_0()
-                                                                        .text_size(TYPE_MICRO)
-                                                                        .font_weight(if is_sel {
-                                                                            FontWeight::SEMIBOLD
-                                                                        } else {
-                                                                            FontWeight::NORMAL
-                                                                        })
-                                                                        .text_color(if is_sel {
-                                                                            chrome_text
-                                                                        } else {
-                                                                            chrome_muted
-                                                                        })
-                                                                        .truncate()
-                                                                        .child(cat.name),
-                                                                )
-                                                                .child(
-                                                                    div()
-                                                                        .flex_1()
-                                                                        .min_w_0()
-                                                                        .font_family(mono.clone())
-                                                                        .text_size(px(10.0))
-                                                                        .text_color(chrome_muted)
-                                                                        .truncate()
-                                                                        .child(rule_preview),
-                                                                ),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .px_2p5()
-                                                                .flex_shrink_0()
-                                                                .flex()
-                                                                .items_center()
-                                                                .gap_2()
-                                                                .when(has_conflict, |el| {
-                                                                    el.child(
-                                                                        div()
-                                                                            .font_family(mono.clone())
-                                                                            .text_size(px(10.0))
-                                                                            .text_color(accent)
-                                                                            .child("!"),
-                                                                    )
-                                                                })
-                                                                .child(
-                                                                    div()
-                                                                        .font_family(mono.clone())
-                                                                        .text_size(px(10.0))
-                                                                        .text_color(if is_sel {
-                                                                            chrome_text
-                                                                        } else {
-                                                                            chrome_muted
-                                                                        })
-                                                                        .child(role),
-                                                                ),
-                                                        )
-                                                },
-                                            )),
-                                    ),
-                            )
-                        })
                         // Full-Width Active Category Editor: unconstrained height so nothing clips
                         .child(
                             div()
@@ -2449,61 +2118,62 @@ where
                 setting_row(
                     "When File Exists",
                     "Action when the destination filename already exists on disk.",
-                    segmented_track(cx)
-                        .child(choice_btn(
-                            "coll-rename",
-                            "Rename Copy",
-                            state.draft.collision_policy == CollisionPolicy::Rename,
-                            SettingsAction::SetCollisionPolicy(CollisionPolicy::Rename),
-                            on_action.clone(),
-                        ))
-                        .child(choice_btn(
-                            "coll-overwrite",
-                            "Overwrite",
-                            state.draft.collision_policy == CollisionPolicy::Overwrite,
-                            SettingsAction::SetCollisionPolicy(CollisionPolicy::Overwrite),
-                            on_action.clone(),
-                        ))
-                        .child(choice_btn(
-                            "coll-ask",
-                            "Ask Each Time",
-                            state.draft.collision_policy == CollisionPolicy::Ask,
-                            SettingsAction::SetCollisionPolicy(CollisionPolicy::Ask),
-                            on_action.clone(),
-                        )),
+                    {
+                        let act = on_action.clone();
+                        SegmentedControl::new("settings-collision-policy")
+                            .sm()
+                            .accessibility_label("When File Exists")
+                            .items([
+                                SegmentItem::new("coll-rename", "Rename Copy"),
+                                SegmentItem::new("coll-overwrite", "Overwrite"),
+                                SegmentItem::new("coll-ask", "Ask Each Time"),
+                            ])
+                            .selected_index(Some(collision_policy_to_index(
+                                state.draft.collision_policy,
+                            )))
+                            .on_select(move |idx, window, cx| {
+                                if let Some(policy) = collision_policy_from_index(idx) {
+                                    act(SettingsAction::SetCollisionPolicy(policy), window, cx);
+                                }
+                            })
+                    },
                     cx,
                 ),
                 setting_row(
                     "Remove Button Action",
                     "Default behavior for Trash / Delete key. Disk deletions use Recycle Bin (Shift+Delete deletes permanently).",
-                    segmented_track(cx)
-                        .child(choice_btn(
-                            "del-ask",
-                            "Ask Each Time",
-                            state.draft.delete_action_default == DeleteDefaultAction::Ask,
-                            SettingsAction::SetDeleteDefault(DeleteDefaultAction::Ask),
-                            on_action.clone(),
-                        ))
-                        .child(choice_btn(
-                            "del-remove",
-                            "Remove Entry",
-                            state.draft.delete_action_default == DeleteDefaultAction::Remove,
-                            SettingsAction::SetDeleteDefault(DeleteDefaultAction::Remove),
-                            on_action.clone(),
-                        ))
-                        .child(choice_btn(
-                            "del-file",
-                            "Recycle Bin",
-                            state.draft.delete_action_default == DeleteDefaultAction::DeleteFile,
-                            SettingsAction::SetDeleteDefault(DeleteDefaultAction::DeleteFile),
-                            on_action.clone(),
-                        )),
+                    {
+                        let act = on_action.clone();
+                        SegmentedControl::new("settings-delete-default")
+                            .sm()
+                            .accessibility_label("Remove Button Action")
+                            .items([
+                                SegmentItem::new("del-ask", "Ask Each Time"),
+                                SegmentItem::new("del-remove", "Remove Entry"),
+                                SegmentItem::new("del-file", "Recycle Bin"),
+                            ])
+                            .selected_index(Some(delete_default_to_index(
+                                state.draft.delete_action_default,
+                            )))
+                            .on_select(move |idx, window, cx| {
+                                if let Some(def) = delete_default_from_index(idx) {
+                                    act(SettingsAction::SetDeleteDefault(def), window, cx);
+                                }
+                            })
+                    },
                     cx,
                 ),
                 setting_row(
                     "Auto-Retry on Error",
                     "Automatic retry attempts (0–10) after a transient failure.",
-                    compact_input(&state.auto_retry_input, px(88.0), Some("retries"), cx),
+                    NumberInput::new(&state.auto_retry_input)
+                        .id("settings-auto-retry")
+                        .min(AUTO_RETRY_MIN)
+                        .max(AUTO_RETRY_MAX)
+                        .step(1.0)
+                        .unit("retries")
+                        .md()
+                        .w(px(140.0)),
                     cx,
                 ),
                 toggle_row(
@@ -2525,31 +2195,28 @@ fn render_network_tab<F>(state: &SettingsModalState, cx: &App, on_action: F) -> 
 where
     F: Fn(SettingsAction, &mut Window, &mut App) + Clone + 'static,
 {
+    let proxy_act = on_action.clone();
     let mut proxy_rows = vec![setting_row(
         "Proxy Mode",
         "How HTTP/HTTPS requests are routed.",
-        segmented_track(cx)
-            .child(choice_btn(
-                "proxy-sys",
-                "System",
-                state.draft.proxy_mode == ProxyMode::System,
-                SettingsAction::SetProxyMode(ProxyMode::System),
-                on_action.clone(),
-            ))
-            .child(choice_btn(
-                "proxy-none",
-                "Direct",
-                state.draft.proxy_mode == ProxyMode::None,
-                SettingsAction::SetProxyMode(ProxyMode::None),
-                on_action.clone(),
-            ))
-            .child(choice_btn(
-                "proxy-manual",
-                "Manual",
-                state.draft.proxy_mode == ProxyMode::Manual,
-                SettingsAction::SetProxyMode(ProxyMode::Manual),
-                on_action.clone(),
-            )),
+        Select::new(&state.proxy_mode_select)
+            .id("settings-proxy-mode")
+            .md()
+            .w(px(180.0))
+            .accessibility_label("Proxy Mode")
+            .options([
+                SelectOption::new(ProxyMode::System, proxy_mode_label(ProxyMode::System))
+                    .description("Use OS / Windows proxy settings"),
+                SelectOption::new(ProxyMode::None, proxy_mode_label(ProxyMode::None))
+                    .description("Connect directly without a proxy"),
+                SelectOption::new(ProxyMode::Manual, proxy_mode_label(ProxyMode::Manual))
+                    .description("Use a custom HTTP/SOCKS5 proxy URL"),
+            ])
+            .on_change(move |selected, window, cx| {
+                if let Some(mode) = selected {
+                    proxy_act(SettingsAction::SetProxyMode(mode), window, cx);
+                }
+            }),
         cx,
     )];
     if state.draft.proxy_mode == ProxyMode::Manual {
@@ -2580,12 +2247,15 @@ where
                                     "Global bandwidth cap across active workers (0 = Unlimited).",
                                     cx,
                                 ))
-                                .child(compact_input(
-                                    &state.speed_limit_input,
-                                    px(108.0),
-                                    Some("KiB/s"),
-                                    cx,
-                                )),
+                                .child(
+                                    NumberInput::new(&state.speed_limit_input)
+                                        .id("settings-speed-limit")
+                                        .min(SPEED_LIMIT_MIN)
+                                        .step(SPEED_LIMIT_STEP)
+                                        .unit("KiB/s")
+                                        .md()
+                                        .w(px(164.0)),
+                                ),
                         )
                         .child(
                             segmented_track(cx)
@@ -2618,13 +2288,26 @@ where
                 setting_row(
                     "Workers per Download",
                     "Maximum concurrent byte-range segments per file (1–32).",
-                    compact_input(&state.workers_input, px(88.0), Some("workers"), cx),
+                    NumberInput::new(&state.workers_input)
+                        .id("settings-workers")
+                        .min(WORKERS_MIN)
+                        .max(WORKERS_MAX)
+                        .step(1.0)
+                        .unit("workers")
+                        .md()
+                        .w(px(148.0)),
                     cx,
                 ),
                 setting_row(
                     "Parallel Downloads",
                     "Maximum active downloads running at the same time (1+).",
-                    compact_input(&state.concurrent_input, px(88.0), Some("slots"), cx),
+                    NumberInput::new(&state.concurrent_input)
+                        .id("settings-concurrent")
+                        .min(CONCURRENT_MIN)
+                        .step(1.0)
+                        .unit("slots")
+                        .md()
+                        .w(px(140.0)),
                     cx,
                 ),
             ],
@@ -2859,89 +2542,78 @@ where
                 setting_row(
                     "Table Row Density",
                     "Control vertical row height across the virtualized Downloads table.",
-                    segmented_track(cx)
-                        .child(choice_btn(
-                            "density-compact",
-                            "COMPACT",
-                            state.draft.ui_table_density == TableDensity::Compact,
-                            SettingsAction::SetTableDensity(TableDensity::Compact),
-                            on_action.clone(),
-                        ))
-                        .child(choice_btn(
-                            "density-standard",
-                            "STANDARD",
-                            state.draft.ui_table_density == TableDensity::Standard,
-                            SettingsAction::SetTableDensity(TableDensity::Standard),
-                            on_action.clone(),
-                        ))
-                        .child(choice_btn(
-                            "density-comfortable",
-                            "COMFORTABLE",
-                            state.draft.ui_table_density == TableDensity::Comfortable,
-                            SettingsAction::SetTableDensity(TableDensity::Comfortable),
-                            on_action.clone(),
-                        )),
+                    {
+                        let act = on_action.clone();
+                        SegmentedControl::new("settings-table-density")
+                            .sm()
+                            .accessibility_label("Table Row Density")
+                            .items([
+                                SegmentItem::new("density-compact", "COMPACT"),
+                                SegmentItem::new("density-standard", "STANDARD"),
+                                SegmentItem::new("density-comfortable", "COMFORTABLE"),
+                            ])
+                            .selected_index(Some(table_density_to_index(
+                                state.draft.ui_table_density,
+                            )))
+                            .on_select(move |idx, window, cx| {
+                                if let Some(density) = table_density_from_index(idx) {
+                                    act(SettingsAction::SetTableDensity(density), window, cx);
+                                }
+                            })
+                    },
                     cx,
                 ),
                 setting_row(
                     "Visible Columns",
                     "Toggle optional telemetry columns (automatically hidden on narrow windows).",
-                    segmented_track(cx)
-                        .child(choice_btn(
-                            "col-speed",
-                            "SPEED",
-                            state.draft.ui_show_speed_col,
-                            SettingsAction::ToggleSpeedCol,
-                            on_action.clone(),
-                        ))
-                        .child(choice_btn(
-                            "col-eta",
-                            "ETA",
-                            state.draft.ui_show_eta_col,
-                            SettingsAction::ToggleEtaCol,
-                            on_action.clone(),
-                        ))
-                        .child(choice_btn(
-                            "col-segs",
-                            "SEGS",
-                            state.draft.ui_show_segs_col,
-                            SettingsAction::ToggleSegsCol,
-                            on_action.clone(),
-                        )),
+                    {
+                        let act = on_action.clone();
+                        SegmentedControl::new("settings-visible-cols")
+                            .sm()
+                            .selection_mode(SegmentedSelectionMode::Multiple)
+                            .accessibility_label("Visible Columns")
+                            .items([
+                                SegmentItem::new("col-speed", "SPEED"),
+                                SegmentItem::new("col-eta", "ETA"),
+                                SegmentItem::new("col-segs", "SEGS"),
+                            ])
+                            .selected_indices(visible_columns_to_indices(
+                                state.draft.ui_show_speed_col,
+                                state.draft.ui_show_eta_col,
+                                state.draft.ui_show_segs_col,
+                            ))
+                            .on_change(move |indices, window, cx| {
+                                let (speed, eta, segs) = visible_columns_from_indices(indices);
+                                act(
+                                    SettingsAction::SetVisibleColumns { speed, eta, segs },
+                                    window,
+                                    cx,
+                                );
+                            })
+                    },
                     cx,
                 ),
                 setting_row(
                     "Interface Scale",
                     "Adjust overall text and control sizing.",
-                    segmented_track(cx)
-                        .child(choice_btn(
-                            "zoom-90",
-                            "90%",
-                            state.draft.ui_zoom_percent == 90,
-                            SettingsAction::SetZoom(90),
-                            on_action.clone(),
-                        ))
-                        .child(choice_btn(
-                            "zoom-100",
-                            "100%",
-                            state.draft.ui_zoom_percent == 100,
-                            SettingsAction::SetZoom(100),
-                            on_action.clone(),
-                        ))
-                        .child(choice_btn(
-                            "zoom-110",
-                            "110%",
-                            state.draft.ui_zoom_percent == 110,
-                            SettingsAction::SetZoom(110),
-                            on_action.clone(),
-                        ))
-                        .child(choice_btn(
-                            "zoom-125",
-                            "125%",
-                            state.draft.ui_zoom_percent == 125,
-                            SettingsAction::SetZoom(125),
-                            on_action.clone(),
-                        )),
+                    {
+                        let act = on_action.clone();
+                        SegmentedControl::new("settings-zoom-scale")
+                            .sm()
+                            .accessibility_label("Interface Scale")
+                            .items([
+                                SegmentItem::new("zoom-90", "90%"),
+                                SegmentItem::new("zoom-100", "100%"),
+                                SegmentItem::new("zoom-110", "110%"),
+                                SegmentItem::new("zoom-125", "125%"),
+                            ])
+                            .selected_index(zoom_percent_to_index(state.draft.ui_zoom_percent))
+                            .on_select(move |idx, window, cx| {
+                                if let Some(zoom) = zoom_percent_from_index(idx) {
+                                    act(SettingsAction::SetZoom(zoom), window, cx);
+                                }
+                            })
+                    },
                     cx,
                 ),
             ],
@@ -3123,12 +2795,32 @@ where
         ));
     }
 
+    let chrome_border = palette.chrome_border.hsla();
+
     div()
         .flex()
         .flex_col()
         .gap_4()
-        .child(settings_section("Browser Capture", browser_rows, cx))
-        .child(settings_section("Post-Download Command", hook_rows, cx))
+        .child(
+            div()
+                .w_full()
+                .border_1()
+                .border_color(chrome_border)
+                .child(
+                    Accordion::new("settings-integrations-accordion")
+                        .mode(AccordionMode::Multiple)
+                        .item(AccordionItem::new(
+                            "browser-capture",
+                            "Browser Capture",
+                            settings_rows_panel(browser_rows, cx),
+                        ))
+                        .item(AccordionItem::new(
+                            "post-download-cmd",
+                            "Post-Download Command",
+                            settings_rows_panel(hook_rows, cx),
+                        )),
+                ),
+        )
         .into_any_element()
 }
 
@@ -3373,28 +3065,45 @@ where
             ],
             cx,
         ))
-        .child(settings_section(
-            "Diagnostics & Storage",
-            maintenance_rows,
-            cx,
-        ))
-        .child(settings_section(
-            "Factory Reset",
-            vec![setting_row(
-                "Restore Default Settings",
-                "Reset preferences, proxy, notifications, hooks, and appearance to defaults. Downloads in your queue remain untouched.",
-                GridBoxedButton::new("settings-reset-defaults")
-                    .h(px(30.0))
-                    .icon(IconName::RotateCcw)
-                    .label("RESTORE DEFAULTS")
-                    .tone(GridTone::Danger)
-                    .on_click(move |_, window, cx| {
-                        act_reset(SettingsAction::ResetToDefaults, window, cx);
-                    }),
-                cx,
-            )],
-            cx,
-        ))
+        .child(
+            div()
+                .w_full()
+                .border_1()
+                .border_color(chrome_border)
+                .child(
+                    Accordion::new("settings-system-accordion")
+                        .mode(AccordionMode::Multiple)
+                        .item(AccordionItem::new(
+                            "diagnostics-storage",
+                            "Diagnostics & Storage",
+                            settings_rows_panel(maintenance_rows, cx),
+                        ))
+                        .item(AccordionItem::new(
+                            "factory-reset",
+                            "Factory Reset",
+                            settings_rows_panel(
+                                vec![setting_row(
+                                    "Restore Default Settings",
+                                    "Reset preferences, proxy, notifications, hooks, and appearance to defaults. Downloads in your queue remain untouched.",
+                                    GridBoxedButton::new("settings-reset-defaults")
+                                        .h(px(30.0))
+                                        .icon(IconName::RotateCcw)
+                                        .label("RESTORE DEFAULTS")
+                                        .tone(GridTone::Danger)
+                                        .on_click(move |_, window, cx| {
+                                            act_reset(
+                                                SettingsAction::ResetToDefaults,
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                    cx,
+                                )],
+                                cx,
+                            ),
+                        )),
+                ),
+        )
         .into_any_element()
 }
 
@@ -3403,6 +3112,104 @@ fn merge_unique_tokens(existing: &mut Vec<String>, additions: Vec<String>) {
         if !existing.iter().any(|cur| cur == &token) {
             existing.push(token);
         }
+    }
+}
+
+const WORKERS_MIN: f64 = 1.0;
+const WORKERS_MAX: f64 = 32.0;
+const CONCURRENT_MIN: f64 = 1.0;
+const SPEED_LIMIT_MIN: f64 = 0.0;
+const SPEED_LIMIT_STEP: f64 = 64.0;
+const AUTO_RETRY_MIN: f64 = 0.0;
+const AUTO_RETRY_MAX: f64 = 10.0;
+const ZOOM_PRESETS: [u16; 4] = [90, 100, 110, 125];
+
+fn collision_policy_to_index(policy: CollisionPolicy) -> usize {
+    match policy {
+        CollisionPolicy::Rename => 0,
+        CollisionPolicy::Overwrite => 1,
+        CollisionPolicy::Ask => 2,
+    }
+}
+
+fn collision_policy_from_index(idx: usize) -> Option<CollisionPolicy> {
+    match idx {
+        0 => Some(CollisionPolicy::Rename),
+        1 => Some(CollisionPolicy::Overwrite),
+        2 => Some(CollisionPolicy::Ask),
+        _ => None,
+    }
+}
+
+fn delete_default_to_index(action: DeleteDefaultAction) -> usize {
+    match action {
+        DeleteDefaultAction::Ask => 0,
+        DeleteDefaultAction::Remove => 1,
+        DeleteDefaultAction::DeleteFile => 2,
+    }
+}
+
+fn delete_default_from_index(idx: usize) -> Option<DeleteDefaultAction> {
+    match idx {
+        0 => Some(DeleteDefaultAction::Ask),
+        1 => Some(DeleteDefaultAction::Remove),
+        2 => Some(DeleteDefaultAction::DeleteFile),
+        _ => None,
+    }
+}
+
+fn table_density_to_index(density: TableDensity) -> usize {
+    match density {
+        TableDensity::Compact => 0,
+        TableDensity::Standard => 1,
+        TableDensity::Comfortable => 2,
+    }
+}
+
+fn table_density_from_index(idx: usize) -> Option<TableDensity> {
+    match idx {
+        0 => Some(TableDensity::Compact),
+        1 => Some(TableDensity::Standard),
+        2 => Some(TableDensity::Comfortable),
+        _ => None,
+    }
+}
+
+fn zoom_percent_to_index(zoom: u16) -> Option<usize> {
+    ZOOM_PRESETS.iter().position(|&p| p == zoom)
+}
+
+fn zoom_percent_from_index(idx: usize) -> Option<u16> {
+    ZOOM_PRESETS.get(idx).copied()
+}
+
+fn visible_columns_to_indices(speed: bool, eta: bool, segs: bool) -> Vec<usize> {
+    let mut indices = Vec::with_capacity(3);
+    if speed {
+        indices.push(0);
+    }
+    if eta {
+        indices.push(1);
+    }
+    if segs {
+        indices.push(2);
+    }
+    indices
+}
+
+fn visible_columns_from_indices(indices: &[usize]) -> (bool, bool, bool) {
+    (
+        indices.contains(&0),
+        indices.contains(&1),
+        indices.contains(&2),
+    )
+}
+
+fn proxy_mode_label(mode: ProxyMode) -> &'static str {
+    match mode {
+        ProxyMode::System => "System",
+        ProxyMode::None => "Direct",
+        ProxyMode::Manual => "Manual",
     }
 }
 
@@ -3418,9 +3225,16 @@ fn mica_fallback_status_note(
 
 #[cfg(test)]
 mod tests {
-    use super::{SettingsDraft, mica_fallback_status_note};
+    use super::{
+        AUTO_RETRY_MAX, AUTO_RETRY_MIN, CONCURRENT_MIN, SettingsDraft, SettingsTab,
+        SPEED_LIMIT_MIN, WORKERS_MAX, WORKERS_MIN, collision_policy_from_index,
+        collision_policy_to_index, delete_default_from_index, delete_default_to_index,
+        mica_fallback_status_note, proxy_mode_label, table_density_from_index,
+        table_density_to_index, visible_columns_from_indices, visible_columns_to_indices,
+        zoom_percent_from_index, zoom_percent_to_index,
+    };
     use chronophoto_ui::platform::MicaFallbackReason;
-    use posthaze_engine::{ProxyMode, Settings};
+    use posthaze_engine::{CollisionPolicy, DeleteDefaultAction, ProxyMode, Settings, TableDensity};
 
     #[test]
     fn mica_fallback_status_note_only_shows_for_mica_presets_when_unavailable() {
@@ -3503,5 +3317,67 @@ mod tests {
         let mut bad_speed = SettingsDraft::from_settings(&defaults);
         bad_speed.speed_limit = "abc".to_string();
         assert!(bad_speed.into_settings().is_err());
+    }
+
+    #[test]
+    fn settings_controls_mapping_and_bounds() {
+        assert_eq!(
+            SettingsTab::ALL.map(SettingsTab::label),
+            ["General", "Downloads", "Network", "Appearance", "Integrations", "System"]
+        );
+
+        for policy in [
+            CollisionPolicy::Rename,
+            CollisionPolicy::Overwrite,
+            CollisionPolicy::Ask,
+        ] {
+            let idx = collision_policy_to_index(policy);
+            assert_eq!(collision_policy_from_index(idx), Some(policy));
+        }
+        assert_eq!(collision_policy_from_index(99), None);
+
+        for del in [
+            DeleteDefaultAction::Ask,
+            DeleteDefaultAction::Remove,
+            DeleteDefaultAction::DeleteFile,
+        ] {
+            let idx = delete_default_to_index(del);
+            assert_eq!(delete_default_from_index(idx), Some(del));
+        }
+        assert_eq!(delete_default_from_index(99), None);
+
+        for density in [
+            TableDensity::Compact,
+            TableDensity::Standard,
+            TableDensity::Comfortable,
+        ] {
+            let idx = table_density_to_index(density);
+            assert_eq!(table_density_from_index(idx), Some(density));
+        }
+        assert_eq!(table_density_from_index(99), None);
+
+        assert_eq!(zoom_percent_to_index(90), Some(0));
+        assert_eq!(zoom_percent_to_index(100), Some(1));
+        assert_eq!(zoom_percent_to_index(110), Some(2));
+        assert_eq!(zoom_percent_to_index(125), Some(3));
+        assert_eq!(zoom_percent_to_index(150), None);
+        assert_eq!(zoom_percent_from_index(0), Some(90));
+        assert_eq!(zoom_percent_from_index(3), Some(125));
+        assert_eq!(zoom_percent_from_index(4), None);
+
+        assert_eq!(visible_columns_to_indices(true, false, true), vec![0, 2]);
+        assert_eq!(visible_columns_from_indices(&[0, 2]), (true, false, true));
+        assert_eq!(visible_columns_from_indices(&[]), (false, false, false));
+
+        assert_eq!(proxy_mode_label(ProxyMode::System), "System");
+        assert_eq!(proxy_mode_label(ProxyMode::None), "Direct");
+        assert_eq!(proxy_mode_label(ProxyMode::Manual), "Manual");
+
+        assert_eq!(WORKERS_MIN, 1.0);
+        assert_eq!(WORKERS_MAX, 32.0);
+        assert_eq!(CONCURRENT_MIN, 1.0);
+        assert_eq!(SPEED_LIMIT_MIN, 0.0);
+        assert_eq!(AUTO_RETRY_MIN, 0.0);
+        assert_eq!(AUTO_RETRY_MAX, 10.0);
     }
 }
