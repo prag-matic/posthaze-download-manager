@@ -21,7 +21,8 @@ use crate::browser_integration::{
 };
 use crate::platform_hooks::{open_directory_in_shell, open_url_in_browser};
 use crate::settings_modal::{
-    SettingsAction, SettingsModalState, SettingsTab, render_settings_window_body,
+    SETTINGS_SIDEBAR_WIDTH, SettingsAction, SettingsModalState, SettingsTab,
+    render_settings_window_body,
 };
 use crate::updater::UpdateState;
 
@@ -450,14 +451,19 @@ impl SettingsWindow {
             .border_color(palette.chrome_border.hsla())
             .child(
                 div()
+                    .w(px(SETTINGS_SIDEBAR_WIDTH))
                     .flex_shrink_0()
                     .h_full()
                     .pl(px(12.0))
+                    .border_r_1()
+                    .border_color(palette.chrome_border.hsla())
                     .flex()
                     .items_center()
                     .child(BrandPlate::new("POSTHAZE").logo_svg(BRAND_LOGO_SVG))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .h_full()
                             .px(px(10.0))
                             .flex()

@@ -9,13 +9,13 @@ use chronophoto_ui::components::forms::{
     GridInputBox, NumberInput, Select, SelectOption, SelectState, Switch,
 };
 use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack};
-use chronophoto_ui::components::layout::GridKvRow;
+use chronophoto_ui::components::layout::{GridKvRow, GridSectionHeader};
 use chronophoto_ui::components::navigation::{
-    Accordion, AccordionItem, AccordionMode, ScrollArea, TabItem, Tabs, TabsVariant,
+    Accordion, AccordionItem, AccordionMode, GridNavRow, ScrollArea,
 };
 use chronophoto_ui::components::overlays::GridModalFooter;
 use chronophoto_ui::components::shared::{
-    BadgeTone, CellBorder, ControlSized as _, GridTone,
+    BadgeTone, CellBorder, ControlSized as _, GridTone, NavRowTone,
 };
 use chronophoto_ui::palette::{
     ACCENT_PRESETS, BUILTIN_THEME_PRESETS, ThemeBadge, ThemeCatalog, ThemePreset,
@@ -38,6 +38,10 @@ use posthaze_engine::{
 
 use crate::modals::labeled_input;
 use crate::updater::UpdateState;
+
+/// Width of the left navigation sidebar in the standalone Settings window (shared with `TitleBar`
+/// so the vertical hairline divider runs cleanly from titlebar into sidebar).
+pub(crate) const SETTINGS_SIDEBAR_WIDTH: f32 = 176.0;
 
 /// Navigation tabs inside the Settings window (`General`, `Downloads`, `Network`, `Appearance`,
 /// `Integrations`, `System`).
@@ -1021,32 +1025,38 @@ where
         .min_h_0()
         .w_full()
         .flex()
-        .flex_col()
         .overflow_hidden()
         .child(
             div()
-                .w_full()
+                .w(px(SETTINGS_SIDEBAR_WIDTH))
+                .flex_shrink_0()
+                .h_full()
                 .bg(chrome_bg)
-                .px_4()
-                .child(
-                    Tabs::new("settings-tabs")
-                        .variant(TabsVariant::Line)
-                        .md()
-                        .wrap(true)
-                        .selected(state.active_tab)
-                        .items(SettingsTab::ALL.into_iter().map(|tab| {
-                            TabItem::new(tab, tab.label()).icon(tab.icon())
-                        }))
-                        .on_change(move |tab, window, cx| {
-                            tab_act(SettingsAction::SelectTab(*tab), window, cx);
-                        }),
-                ),
+                .border_r_1()
+                .border_color(chrome_border)
+                .flex()
+                .flex_col()
+                .child(GridSectionHeader::new("SECTIONS").tone(GridTone::Chrome))
+                .children(SettingsTab::ALL.into_iter().map(|tab| {
+                    let active = state.active_tab == tab;
+                    let act = tab_act.clone();
+                    GridNavRow::new(
+                        SharedString::from(format!("settings-tab-{}", tab.label())),
+                        tab.icon(),
+                        tab.label(),
+                    )
+                    .selected(active)
+                    .tone(NavRowTone::SurfaceSelection)
+                    .on_click(move |_, window, cx| {
+                        act(SettingsAction::SelectTab(tab), window, cx);
+                    })
+                })),
         )
         .child(
             ScrollArea::new("settings-scroll-pane")
                 .flex_1()
-                .min_h_0()
-                .w_full()
+                .min_w_0()
+                .h_full()
                 .bg(surface_bg)
                 .child(
                     div()

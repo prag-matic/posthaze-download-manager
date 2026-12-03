@@ -32,7 +32,7 @@ All primitives read the active `ChronoTheme` global (`cx.chrono()`) automaticall
 | `CommandPalette` | Modal keyboard command palette (`Ctrl+K` or titlebar `CTRL+K` button) for pasting/probing URLs, pausing/resuming all downloads, opening Settings, jumping to a download, and switching themes. |
 | `EmptyState` / `ScrollArea` | Structured empty-queue / filtered empty view with primary CTA, and theme-styled scrollable regions. |
 | `PopupMenu` / `ChronoContextMenuExt` | Keyboard-navigable context menus with submenus for download rows and dropdown selectors. |
-| `Switch` / `SegmentedControl` / `Tabs` | Accessible form toggles, segmented option strips, and category tab bars in `Settings`. |
+| `Switch` / `SegmentedControl` | Accessible form toggles and segmented option strips in `Settings`. |
 | `NumberInput` / `Select` / `Accordion` / `Spinner` | Validated numeric steppers, dropdown selectors, collapsible disclosures (`Settings`, `Pre-Flight`, `Inspector`, `Integrity`), and indeterminate activity spinners. |
 | `RADIUS_BADGE` / `RADIUS_CONTROL` / `RADIUS_MODAL` | Shape radius constants (`3px`, `4px`, `6px`) in `chronophoto_ui::tokens`. |
 
