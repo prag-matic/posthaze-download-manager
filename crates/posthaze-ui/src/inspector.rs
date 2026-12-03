@@ -7,6 +7,7 @@ use chronophoto_ui::components::indicators::{
     AlertBanner, GridBadge, GridProgressTrack, GridStatusDot,
 };
 use chronophoto_ui::components::layout::GridSectionHeader;
+use chronophoto_ui::components::navigation::{Accordion, AccordionItem, AccordionMode};
 use chronophoto_ui::components::shared::{AlertTone, BadgeTone, CellBorder, GridTone};
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{TYPE_BODY, TYPE_HEADER, TYPE_MICRO};
@@ -459,97 +460,128 @@ where
                         ),
                 ),
         )
-        // Compact Tabular Segment Grid
+        // Compact Tabular Segment Grid (collapsible secondary disclosure)
         .child(
             div()
                 .id("inspector-segments-scroll")
                 .flex_1()
+                .min_h_0()
                 .overflow_y_scroll()
-                .flex()
-                .flex_wrap()
-                .gap_1p5()
-                .children(segments.iter().map(|seg| {
-                    let span = seg
-                        .end
-                        .map(|e| e.saturating_sub(seg.start))
-                        .unwrap_or(0);
-                    let cp_pct = if seg.completed {
-                        100
-                    } else {
-                        (seg.checkpointed_cursor.saturating_sub(seg.start) * 100)
-                            .checked_div(span)
-                            .unwrap_or(0)
-                            .min(100)
-                    };
-                    let (seg_status, seg_color) = if seg.completed {
-                        ("DONE", success)
-                    } else if seg.cursor > seg.start && row.state == DownloadState::Active {
-                        ("RECV", accent)
-                    } else {
-                        ("WAIT", chrome_muted)
-                    };
-                    div()
-                        .min_w(px(240.0))
-                        .flex_1()
-                        .px_2p5()
-                        .py_1()
-                        .bg(chrome_elevated)
-                        .border_1()
-                        .border_color(chrome_border)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .font_family(mono.clone())
-                        .text_size(TYPE_HEADER)
-                        .line_height(px(15.0))
-                        .text_color(chrome_muted)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(chrome_text)
-                                        .child(format!("#{:02}", seg.id)),
-                                )
-                                .child(format!(
-                                    "[{}..{})",
-                                    format_bytes(seg.start),
-                                    seg.end.map(format_bytes).unwrap_or_else(|| "∞".to_string())
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(div().text_color(chrome_text).child(format!("{cp_pct}%")))
-                                .child(if seg_status == "RECV" {
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(seg_color)
-                                        .child(seg_status)
-                                        .with_animation(
-                                            SharedString::from(format!("insp-seg-recv-{}", seg.id)),
-                                            Animation::new(Duration::from_millis(1400))
-                                                .repeat()
-                                                .with_easing(pulsating_between(0.55, 1.0)),
-                                            |el, delta| el.opacity(delta),
-                                        )
-                                        .into_any_element()
+                .child(
+                    Accordion::new(SharedString::from(format!(
+                        "inspector-segments-acc-{}",
+                        row.id.as_str()
+                    )))
+                    .mode(AccordionMode::Single)
+                    .heading_level(4)
+                    .item(AccordionItem::new(
+                        "segments",
+                        inspector_segments_disclosure_title(segments.len()),
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1p5()
+                            .children(segments.iter().map(|seg| {
+                                let span = seg
+                                    .end
+                                    .map(|e| e.saturating_sub(seg.start))
+                                    .unwrap_or(0);
+                                let cp_pct = if seg.completed {
+                                    100
                                 } else {
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(seg_color)
-                                        .child(seg_status)
-                                        .into_any_element()
-                                }),
-                        )
-                })),
+                                    (seg.checkpointed_cursor.saturating_sub(seg.start) * 100)
+                                        .checked_div(span)
+                                        .unwrap_or(0)
+                                        .min(100)
+                                };
+                                let (seg_status, seg_color) = if seg.completed {
+                                    ("DONE", success)
+                                } else if seg.cursor > seg.start
+                                    && row.state == DownloadState::Active
+                                {
+                                    ("RECV", accent)
+                                } else {
+                                    ("WAIT", chrome_muted)
+                                };
+                                div()
+                                    .min_w(px(240.0))
+                                    .flex_1()
+                                    .px_2p5()
+                                    .py_1()
+                                    .bg(chrome_elevated)
+                                    .border_1()
+                                    .border_color(chrome_border)
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .font_family(mono.clone())
+                                    .text_size(TYPE_HEADER)
+                                    .line_height(px(15.0))
+                                    .text_color(chrome_muted)
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(chrome_text)
+                                                    .child(format!("#{:02}", seg.id)),
+                                            )
+                                            .child(format!(
+                                                "[{}..{})",
+                                                format_bytes(seg.start),
+                                                seg.end
+                                                    .map(format_bytes)
+                                                    .unwrap_or_else(|| "∞".to_string())
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_color(chrome_text)
+                                                    .child(format!("{cp_pct}%")),
+                                            )
+                                            .child(if seg_status == "RECV" {
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(seg_color)
+                                                    .child(seg_status)
+                                                    .with_animation(
+                                                        SharedString::from(format!(
+                                                            "insp-seg-recv-{}",
+                                                            seg.id
+                                                        )),
+                                                        Animation::new(Duration::from_millis(
+                                                            1400,
+                                                        ))
+                                                        .repeat()
+                                                        .with_easing(pulsating_between(0.55, 1.0)),
+                                                        |el, delta| el.opacity(delta),
+                                                    )
+                                                    .into_any_element()
+                                            } else {
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(seg_color)
+                                                    .child(seg_status)
+                                                    .into_any_element()
+                                            }),
+                                    )
+                            })),
+                    )),
+                ),
         )
         .into_any_element()
+}
+
+pub(crate) fn inspector_segments_disclosure_title(segment_count: usize) -> String {
+    format!("SEGMENT BREAKDOWN ({segment_count})")
 }
 
 fn ruler_quarter_tick(
@@ -571,5 +603,22 @@ fn truncate_badge(s: &str, max_chars: usize) -> String {
         let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
         out.push('…');
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inspector_segments_disclosure_title;
+
+    #[test]
+    fn inspector_segments_disclosure_title_formats_count() {
+        assert_eq!(
+            inspector_segments_disclosure_title(0),
+            "SEGMENT BREAKDOWN (0)"
+        );
+        assert_eq!(
+            inspector_segments_disclosure_title(8),
+            "SEGMENT BREAKDOWN (8)"
+        );
     }
 }
