@@ -43,6 +43,9 @@ use crate::updater::UpdateState;
 /// so the vertical hairline divider runs cleanly from titlebar into sidebar).
 pub(crate) const SETTINGS_SIDEBAR_WIDTH: f32 = 176.0;
 
+/// Uniform width for all `NumberInput` counters in the Settings window.
+const SETTINGS_COUNTER_WIDTH: f32 = 164.0;
+
 /// Navigation tabs inside the Settings window (`General`, `Downloads`, `Network`, `Appearance`,
 /// `Integrations`, `System`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2196,7 +2199,7 @@ where
                         .step(1.0)
                         .unit("retries")
                         .md()
-                        .w(px(140.0)),
+                        .w(px(SETTINGS_COUNTER_WIDTH)),
                     cx,
                 ),
                 toggle_row(
@@ -2277,7 +2280,7 @@ where
                                         .step(SPEED_LIMIT_STEP)
                                         .unit("KiB/s")
                                         .md()
-                                        .w(px(164.0)),
+                                        .w(px(SETTINGS_COUNTER_WIDTH)),
                                 ),
                         )
                         .child(
@@ -2318,7 +2321,7 @@ where
                         .step(1.0)
                         .unit("workers")
                         .md()
-                        .w(px(148.0)),
+                        .w(px(SETTINGS_COUNTER_WIDTH)),
                     cx,
                 ),
                 setting_row(
@@ -2330,7 +2333,7 @@ where
                         .step(1.0)
                         .unit("slots")
                         .md()
-                        .w(px(140.0)),
+                        .w(px(SETTINGS_COUNTER_WIDTH)),
                     cx,
                 ),
             ],
