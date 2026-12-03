@@ -44,7 +44,7 @@ use crate::updater::UpdateState;
 pub(crate) const SETTINGS_SIDEBAR_WIDTH: f32 = 176.0;
 
 /// Uniform width for all `NumberInput` counters in the Settings window.
-const SETTINGS_COUNTER_WIDTH: f32 = 164.0;
+const SETTINGS_COUNTER_WIDTH: f32 = 140.0;
 
 /// Navigation tabs inside the Settings window (`General`, `Downloads`, `Network`, `Appearance`,
 /// `Integrations`, `System`).
