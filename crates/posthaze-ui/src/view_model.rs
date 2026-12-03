@@ -706,7 +706,7 @@ pub fn resolve_keyboard_action(key: &str, ctx: KeyboardContext) -> KeyboardActio
     }
 }
 
-/// Aggregated queue telemetry rendered in the main window [`StatusBar`].
+/// Aggregated queue telemetry rendered in the main window [`StatusBar`](chronophoto_ui::components::layout::StatusBar).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusBarTelemetry {
     pub total_count: usize,

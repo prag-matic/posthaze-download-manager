@@ -56,6 +56,7 @@ Documentation is a first-class part of Posthaze Download Manager.
 - [Research: `misterdownloadmanager` Quality-of-Life (QOL) & UX Improvements](research/misterdownloadmanager-qol-improvements.md)
 - [Research: `misterdownloadmanager` vs. Posthaze Browser Extension & Bridge Comparison](research/misterdownloadmanager-extension-comparison.md)
 - [Research: Extracting Posthaze's Design System for Multi-Project Reuse & Continuous Evolution](research/reusable-design-system-extraction.md)
+- [Research: `chronophoto-ui` `0.2.0` Migration & Component Adoption](research/chronophoto-ui-0.2.0-migration.md)
 
 ## Agent Workflow Configuration
 

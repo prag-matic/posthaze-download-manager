@@ -11,9 +11,9 @@ All primitives read the active `ChronoTheme` global (`cx.chrono()`) automaticall
 | Primitive / Token | Purpose |
 | :--- | :--- |
 | `GridTone` | Surface polarity & emphasis: `Surface`, `SurfaceSubtle`, `Chrome`, `Primary`, `Danger`. |
-| `CellBorder` | `1px` vertical divider placement (`None`, `Left`, `Right`, `Both`). |
+| `CellBorder` | `1px` vertical divider placement (`None`, `Start`, `End`, `Both`). |
 | `GridCellButton` | Full-height (`h_full()`) flush cell button with optional icon (`impl IconNamed`), uppercase label, tooltip, and accent hover fill. |
-| `GridBoxedButton` | Standalone `1px`-bordered cell button with explicit height (for empty states and inline CTAs). |
+| `GridBoxedButton` | Standalone `1px`-bordered cell button with `ControlSized` presets (`.sm()`, `.md()`, `.lg()`) or explicit height. |
 | `GridSectionHeader` | `28px` (`SECTION_HEADER_HEIGHT`) modular header bar with `1px` bottom rule and optional trailing element. |
 | `GridKvRow` | Two-column `LABEL \| VALUE` row with `1px` vertical and horizontal rules. |
 | `GridModalFooter` | Flush `34px` (`MODAL_FOOTER_HEIGHT`) modal footer strip with `1px` top border and right-aligned action cells. |
@@ -27,6 +27,13 @@ All primitives read the active `ChronoTheme` global (`cx.chrono()`) automaticall
 | `ModalBackdrop` / `ModalPlate` | Full-window modal scrim (`modal_scrim`) and `RADIUS_MODAL` plate card with flush `chrome_bg` footer. |
 | `SplitSash` / `SashAxis` | Unified vertical/horizontal resize sash with magnetic detent flash (`PanelMotion`) and floating px readout pill. |
 | `AlertBanner` / `AlertTone` | Full-width semantic diagnostic strip (`Danger`, `Success`, `Accent`) with tooltip and trailing action cells. |
+| `WindowTitleBar` / `StatusBar` | Main window titlebar (preserving `transparent_under_mica(true)`) and bottom telemetry bar (queue counts, aggregate speed with `GridStatusDot`, active workers). |
+| `ToastStack` / `ChronoToastExt` | Non-blocking in-app toast notifications mounted via `gpui_kit::base::Root` (`ChronoRootPlugin`) for clipboard probe, checksum verification, settings save, theme switch, and update status. |
+| `CommandPalette` | Modal keyboard command palette (`Ctrl+K` or titlebar `CTRL+K` button) for pasting/probing URLs, pausing/resuming all downloads, opening Settings, jumping to a download, and switching themes. |
+| `EmptyState` / `ScrollArea` | Structured empty-queue / filtered empty view with primary CTA, and theme-styled scrollable regions. |
+| `PopupMenu` / `ChronoContextMenuExt` | Keyboard-navigable context menus with submenus for download rows and dropdown selectors. |
+| `Switch` / `SegmentedControl` / `Tabs` | Accessible form toggles, segmented option strips, and category tab bars in `Settings`. |
+| `NumberInput` / `Select` / `Accordion` / `Spinner` | Validated numeric steppers, dropdown selectors, collapsible disclosures (`Settings`, `Pre-Flight`, `Inspector`, `Integrity`), and indeterminate activity spinners. |
 | `RADIUS_BADGE` / `RADIUS_CONTROL` / `RADIUS_MODAL` | Shape radius constants (`3px`, `4px`, `6px`) in `chronophoto_ui::tokens`. |
 
 See [DESIGN.md](DESIGN.md) and [`crates/chronophoto-ui/DESIGN.md`](../crates/chronophoto-ui/DESIGN.md) for color and typography token definitions.
@@ -43,6 +50,8 @@ See [DESIGN.md](DESIGN.md) and [`crates/chronophoto-ui/DESIGN.md`](../crates/chr
   - `Click` selects a single row (or unselects if it is the sole selected row, collapsing the bottom inspector; double-clicking keeps the row selected and opens `Completed` files).
   - `Ctrl+Click` / `Cmd+Click` toggles individual rows; `Shift+Click` and `Shift+Up`/`Down` select contiguous ranges; `Ctrl+A` selects all visible rows.
   - `Up` / `Down` arrows animate `table_scroll_handle` smoothly at 60fps via `DownloadMotion::animate_table_scroll` (`chronophoto_ui::motion::PanelMotion`) and yield immediately if the user drags the scrollbar or wheels.
+  - `Ctrl+K` (or clicking `CTRL+K` in `WindowTitleBar`) opens the `CommandPalette` to paste & probe clipboard URLs, pause/resume all downloads, jump to any listed download, open Settings, or switch themes live.
+  - Right-clicking a row opens a `PopupMenu` context menu with keyboard navigation and submenus; empty or filtered-empty states render `EmptyState` with a primary action; bottom telemetry renders in `StatusBar`.
 
 ---
 
