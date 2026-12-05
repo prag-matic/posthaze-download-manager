@@ -2552,10 +2552,11 @@ impl PosthazeApp {
         let chrome_border = palette.chrome_border.hsla();
         let chrome_muted = palette.chrome_muted.hsla();
         let accent = palette.accent.hsla();
-        let accent_hover = palette.accent_hover.hsla();
         let accent_fg = palette.accent_foreground.hsla();
         let mono = Theme::global(cx).mono_font_family.clone();
 
+        let chrome_elevated = palette.chrome_elevated.hsla();
+        let chrome_text = palette.chrome_text.hsla();
         let update_chip = self.update_state.available_release().map(|info| {
             let label = format!("Update v{}", info.version);
             div()
@@ -2564,20 +2565,20 @@ impl PosthazeApp {
                 .px_2p5()
                 .border_r_1()
                 .border_color(chrome_border)
-                .bg(accent)
-                .hover(move |s| s.bg(accent_hover))
+                .bg(chrome_elevated)
+                .hover(move |s| s.bg(accent).text_color(accent_fg))
                 .cursor_pointer()
                 .flex()
                 .items_center()
                 .gap_1()
                 .font_family(mono.clone())
                 .text_size(TYPE_MICRO)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(accent_fg)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(chrome_text)
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.open_settings_window(SettingsTab::System, cx);
                 }))
-                .child(Icon::new(IconName::ArrowDown).size(px(14.0)))
+                .child(Icon::new(IconName::ArrowDown).size(px(13.0)))
                 .child(label)
         });
 
@@ -2654,9 +2655,10 @@ impl PosthazeApp {
             .end(
                 GridCellButton::new("titlebar-command-palette")
                     .icon(IconName::Search)
-                    .label("CTRL+K")
+                    .label("Ctrl+K")
                     .tooltip("Open Command Palette (Ctrl+K)")
                     .tone(GridTone::Chrome)
+                    .rest_fg(chrome_muted)
                     .border(CellBorder::Start)
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.command_palette_open = true;

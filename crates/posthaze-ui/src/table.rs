@@ -224,9 +224,7 @@ impl PosthazeApp {
         let input_bg = palette.input_bg.hsla();
         let mono = Theme::global(cx).mono_font_family.clone();
 
-        let surface_selected = palette.surface_selected.hsla();
         let surface_text = palette.surface_text.hsla();
-        let accent = palette.accent.hsla();
 
         let has_query = !self.search_input.read(cx).value().is_empty();
         let active_cat_label = self
@@ -307,15 +305,11 @@ impl PosthazeApp {
                     .label(cat_button_label)
                     .selected(has_cat_filter)
                     .tone(GridTone::Surface)
-                    .rest_bg(if has_cat_filter {
-                        surface_selected
-                    } else {
-                        surface_header_bg
-                    })
+                    .rest_bg(surface_header_bg)
                     .rest_fg(if has_cat_filter {
-                        accent
-                    } else {
                         surface_text
+                    } else {
+                        surface_muted
                     })
                     .border(CellBorder::Start)
                     .tooltip("Filter table by download category")
@@ -350,6 +344,7 @@ impl PosthazeApp {
                         .tooltip("Reset category filter")
                         .tone(GridTone::Surface)
                         .rest_bg(surface_header_bg)
+                        .rest_fg(surface_muted)
                         .border(CellBorder::Start)
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.category_filter = None;
