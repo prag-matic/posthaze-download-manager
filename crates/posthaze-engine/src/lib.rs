@@ -232,13 +232,12 @@ impl DownloadEngine {
         if let Some(store) = &self.store {
             self.apply_category_routing_and_memory(store, &mut request).await;
             reserve_non_conflicting_output_path(store, &mut request).await;
+            ensure_request_output_dir(&request).await?;
             store.insert_queued(&id, &request).await?;
-            let folder = request
-                .output_path
-                .as_deref()
-                .and_then(|p| p.parent())
-                .unwrap_or(&request.output_dir);
+            let folder = request_destination_dir(&request);
             let _ = store.record_folder_history(folder).await;
+        } else {
+            ensure_request_output_dir(&request).await?;
         }
         Ok(self.spawn_fresh_download(id, request).await)
     }
@@ -258,12 +257,9 @@ impl DownloadEngine {
         let id = DownloadId::new();
         self.apply_category_routing_and_memory(store, &mut request).await;
         reserve_non_conflicting_output_path(store, &mut request).await;
+        ensure_request_output_dir(&request).await?;
         store.insert_paused(&id, &request).await?;
-        let folder = request
-            .output_path
-            .as_deref()
-            .and_then(|p| p.parent())
-            .unwrap_or(&request.output_dir);
+        let folder = request_destination_dir(&request);
         let _ = store.record_folder_history(folder).await;
         let _ = self.event_tx.send(EngineEvent::StateChanged {
             id: id.clone(),
@@ -314,7 +310,7 @@ impl DownloadEngine {
             ) {
                 request.category_id = Some(cat.id.clone());
                 if request.output_path.is_none()
-                    && request.output_dir == settings.default_output_dir
+                    && paths_match(&request.output_dir, &settings.default_output_dir)
                 {
                     request.output_dir =
                         effective_category_dir(cat, &settings.default_output_dir);
@@ -326,14 +322,13 @@ impl DownloadEngine {
             && let Some(cat) = categories.iter().find(|c| c.id == cat_id)
             && cat.remember_last_folder
         {
-            let chosen_dir = request
-                .output_path
-                .as_deref()
-                .and_then(|p| p.parent())
-                .unwrap_or(&request.output_dir);
+            let chosen_dir = request_destination_dir(request);
             let current_dir = effective_category_dir(cat, &settings.default_output_dir);
-            if !chosen_dir.as_os_str().is_empty()
-                && chosen_dir != current_dir
+            let should_remember = settings.auto_categorize_folders
+                || !paths_match(chosen_dir, &settings.default_output_dir);
+            if should_remember
+                && !chosen_dir.as_os_str().is_empty()
+                && !paths_match(chosen_dir, &current_dir)
                 && let Ok(true) = store.update_category_output_dir(cat_id, chosen_dir).await
                 && let Ok(updated) = store.list_categories().await
             {
@@ -922,12 +917,19 @@ impl DownloadEngine {
     /// Executes a single `Download` to completion, streaming progress updates via `progress_tx`.
     pub async fn download(
         &self,
-        request: DownloadRequest,
+        mut request: DownloadRequest,
         progress_tx: Option<watch::Sender<ProgressSnapshot>>,
     ) -> Result<DownloadOutcome, EngineError> {
         let id = DownloadId::new();
         if let Some(store) = &self.store {
+            self.apply_category_routing_and_memory(store, &mut request).await;
+            reserve_non_conflicting_output_path(store, &mut request).await;
+            ensure_request_output_dir(&request).await?;
             store.insert_queued(&id, &request).await?;
+            let folder = request_destination_dir(&request);
+            let _ = store.record_folder_history(folder).await;
+        } else {
+            ensure_request_output_dir(&request).await?;
         }
         run_direct_download(
             self.http_client(),
@@ -997,6 +999,35 @@ async fn reserve_non_conflicting_output_path(
             name,
             &reserved,
         ));
+    }
+}
+
+pub(crate) fn request_destination_dir(request: &DownloadRequest) -> &Path {
+    request
+        .output_path
+        .as_deref()
+        .and_then(|p| p.parent())
+        .unwrap_or(&request.output_dir)
+}
+
+pub(crate) async fn ensure_request_output_dir(request: &DownloadRequest) -> Result<(), EngineError> {
+    let dir = request_destination_dir(request);
+    if !dir.as_os_str().is_empty() {
+        tokio::fs::create_dir_all(dir).await?;
+    }
+    Ok(())
+}
+
+pub(crate) fn paths_match(a: &Path, b: &Path) -> bool {
+    let na = store::normalize_folder_path(a);
+    let nb = store::normalize_folder_path(b);
+    #[cfg(windows)]
+    {
+        na.eq_ignore_ascii_case(&nb)
+    }
+    #[cfg(not(windows))]
+    {
+        na == nb
     }
 }
 

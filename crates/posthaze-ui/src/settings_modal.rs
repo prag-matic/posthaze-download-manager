@@ -9,7 +9,9 @@ use chronophoto_ui::components::forms::{
     GridInputBox, NumberInput, Select, SelectOption, SelectState, Switch,
 };
 use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack};
-use chronophoto_ui::components::layout::{GridKvRow, GridSectionHeader};
+use chronophoto_ui::components::layout::{
+    GridKvRow, GridSectionHeader, PaneBay, PaneBayTone, PanePlate, PanePlateTone,
+};
 use chronophoto_ui::components::navigation::{
     Accordion, AccordionItem, AccordionMode, GridNavRow, ScrollArea,
 };
@@ -18,7 +20,7 @@ use chronophoto_ui::components::shared::{
     BadgeTone, CellBorder, ControlSized as _, GridTone, NavRowTone,
 };
 use chronophoto_ui::palette::{
-    ACCENT_PRESETS, BUILTIN_THEME_PRESETS, ThemeBadge, ThemeCatalog, ThemePreset,
+    BUILTIN_THEME_PRESETS, ThemeBackdrop, ThemeBadge, ThemeCatalog, ThemePreset,
 };
 use chronophoto_ui::platform::{
     MicaFallbackReason, mica_availability, sync_theme_and_backdrops_in_window,
@@ -44,7 +46,7 @@ use crate::updater::UpdateState;
 pub(crate) const SETTINGS_SIDEBAR_WIDTH: f32 = 176.0;
 
 /// Uniform width for all `NumberInput` counters in the Settings window.
-const SETTINGS_COUNTER_WIDTH: f32 = 140.0;
+const SETTINGS_COUNTER_WIDTH: f32 = 164.0;
 
 /// Navigation tabs inside the Settings window (`General`, `Downloads`, `Network`, `Appearance`,
 /// `Integrations`, `System`).
@@ -138,7 +140,6 @@ pub(crate) struct SettingsDraft {
     pub ui_show_scrollbar_minimap: bool,
     pub ui_show_titlebar_telemetry: bool,
     pub ui_start_sidebar_collapsed: bool,
-    pub ui_accent_override: Option<String>,
     pub ui_lock_file_extension: bool,
     pub ui_close_to_tray: bool,
     pub launch_on_startup: bool,
@@ -181,7 +182,6 @@ impl SettingsDraft {
             ui_show_scrollbar_minimap: settings.ui_show_scrollbar_minimap,
             ui_show_titlebar_telemetry: settings.ui_show_titlebar_telemetry,
             ui_start_sidebar_collapsed: settings.ui_start_sidebar_collapsed,
-            ui_accent_override: settings.ui_accent_override.clone(),
             ui_lock_file_extension: settings.ui_lock_file_extension,
             ui_close_to_tray: settings.ui_close_to_tray,
             launch_on_startup: settings.launch_on_startup,
@@ -265,7 +265,7 @@ impl SettingsDraft {
             ui_show_scrollbar_minimap: self.ui_show_scrollbar_minimap,
             ui_show_titlebar_telemetry: self.ui_show_titlebar_telemetry,
             ui_start_sidebar_collapsed: self.ui_start_sidebar_collapsed,
-            ui_accent_override: self.ui_accent_override,
+            ui_accent_override: None,
             ui_lock_file_extension: self.ui_lock_file_extension,
             ui_close_to_tray: self.ui_close_to_tray,
             launch_on_startup: self.launch_on_startup,
@@ -819,25 +819,11 @@ impl SettingsModalState {
                 self.draft.ui_start_sidebar_collapsed = !self.draft.ui_start_sidebar_collapsed;
             }
             SettingsAction::BrowseSaveFolder => {}
-            SettingsAction::SetAccentOverride(accent) => {
-                self.draft.ui_accent_override = accent;
-                sync_theme_and_backdrops_in_window(
-                    &self.draft.ui_theme,
-                    self.draft.ui_accent_override.as_deref(),
-                    window,
-                    cx,
-                );
-            }
             SettingsAction::SetTheme(theme_id) => {
                 let catalog = ThemeCatalog::new();
                 let preset = catalog.find_theme_preset(&theme_id);
                 self.draft.ui_theme = preset.id.to_string();
-                sync_theme_and_backdrops_in_window(
-                    &self.draft.ui_theme,
-                    self.draft.ui_accent_override.as_deref(),
-                    window,
-                    cx,
-                );
+                sync_theme_and_backdrops_in_window(&self.draft.ui_theme, None, window, cx);
             }
             SettingsAction::CopyConfigJson => {
                 if let Ok(settings) = self.apply_to_settings(cx) {
@@ -896,12 +882,7 @@ impl SettingsModalState {
                 self.system_feedback = Some(Ok(
                     "Restored factory defaults. Click Apply or Save Settings to keep.".to_string(),
                 ));
-                sync_theme_and_backdrops_in_window(
-                    &self.draft.ui_theme,
-                    self.draft.ui_accent_override.as_deref(),
-                    window,
-                    cx,
-                );
+                sync_theme_and_backdrops_in_window(&self.draft.ui_theme, None, window, cx);
             }
             SettingsAction::OpenLogsFolder => {}
             SettingsAction::ClearRecentFolders => {}
@@ -972,7 +953,6 @@ pub(crate) enum SettingsAction {
     ToggleTitlebarTelemetry,
     ToggleStartSidebarCollapsed,
     BrowseSaveFolder,
-    SetAccentOverride(Option<String>),
     CopyConfigJson,
     OpenLogsFolder,
     ClearRecentFolders,
@@ -1005,7 +985,6 @@ where
     let chrome_border = palette.chrome_border.hsla();
     let chrome_text = palette.chrome_text.hsla();
     let chrome_muted = palette.chrome_muted.hsla();
-    let surface_bg = palette.surface_bg.hsla();
     let danger = palette.danger.hsla();
     let danger_surface = palette.danger_surface();
     let mono = Theme::global(cx).mono_font_family.clone();
@@ -1031,22 +1010,21 @@ where
         .flex_col()
         .overflow_hidden()
         .child(
-            div()
+            PaneBay::new("settings-bay")
+                .axis(Axis::Horizontal)
+                .tone(PaneBayTone::Chrome)
+                .gutter(px(8.0))
+                .px(px(8.0))
+                .pt(px(0.0))
+                .pb(px(8.0))
                 .flex_1()
-                .min_h_0()
-                .w_full()
-                .flex()
                 .overflow_hidden()
                 .child(
-                    div()
+                    PanePlate::new("settings-sidebar-plate")
+                        .tone(PanePlateTone::ChromeElevated)
                         .w(px(SETTINGS_SIDEBAR_WIDTH))
                         .flex_shrink_0()
-                        .h_full()
-                        .bg(chrome_bg)
-                        .border_r_1()
-                        .border_color(chrome_border)
-                        .flex()
-                        .flex_col()
+                        .overflow_hidden()
                         .child(GridSectionHeader::new("SECTIONS").tone(GridTone::Chrome))
                         .children(SettingsTab::ALL.into_iter().map(|tab| {
                             let active = state.active_tab == tab;
@@ -1064,43 +1042,50 @@ where
                         })),
                 )
                 .child(
-                    ScrollArea::new("settings-scroll-pane")
+                    PanePlate::new("settings-content-plate")
+                        .tone(if palette.backdrop == ThemeBackdrop::Mica {
+                            PanePlateTone::ChromeElevated
+                        } else {
+                            PanePlateTone::Surface
+                        })
                         .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .bg(surface_bg)
+                        .overflow_hidden()
                         .child(
-                            div()
-                                .w_full()
-                                .px_5()
-                                .py_4()
-                                .flex()
-                                .flex_col()
-                                .gap_4()
+                            ScrollArea::new("settings-scroll-pane")
+                                .size_full()
                                 .child(
                                     div()
-                                        .pb_3()
-                                        .border_b_1()
-                                        .border_color(chrome_border)
+                                        .w_full()
+                                        .px_5()
+                                        .py_4()
                                         .flex()
                                         .flex_col()
-                                        .gap_1()
+                                        .gap_4()
                                         .child(
                                             div()
-                                                .font_family(mono.clone())
-                                                .text_size(TYPE_HEADING)
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(chrome_text)
-                                                .child(state.active_tab.label()),
+                                                .pb_3()
+                                                .border_b_1()
+                                                .border_color(chrome_border)
+                                                .flex()
+                                                .flex_col()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .font_family(mono.clone())
+                                                        .text_size(TYPE_HEADING)
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(chrome_text)
+                                                        .child(state.active_tab.label()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(TYPE_BODY)
+                                                        .text_color(chrome_muted)
+                                                        .child(state.active_tab.subtitle()),
+                                                ),
                                         )
-                                        .child(
-                                            div()
-                                                .text_size(TYPE_BODY)
-                                                .text_color(chrome_muted)
-                                                .child(state.active_tab.subtitle()),
-                                        ),
-                                )
-                                .child(body),
+                                        .child(body),
+                                ),
                         ),
                 ),
         )
@@ -2443,123 +2428,37 @@ where
         .flex_col()
         .gap_4()
         .child(settings_section(
-            "Theme & Accent",
-            vec![
-                stacked_row(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_size(TYPE_MICRO)
-                                .text_color(chrome_muted)
-                                .child("Select a color theme (previews live across open windows; Cancel reverts)."),
-                        )
-                        .child(div().flex().flex_col().gap_2().children(theme_grid_rows))
-                        .when_some(
-                            mica_fallback_status_note(
-                                &state.draft.ui_theme,
-                                mica_availability(),
-                            ),
-                            |el, note| {
-                                el.child(
-                                    div()
-                                        .id("mica-fallback-status-note")
-                                        .pt_1()
-                                        .text_size(TYPE_MICRO)
-                                        .line_height(px(16.0))
-                                        .text_color(chrome_muted)
-                                        .child(note),
-                                )
-                            },
+            "Theme",
+            vec![stacked_row(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(TYPE_MICRO)
+                            .text_color(chrome_muted)
+                            .child("Select a color theme (previews live across open windows; Cancel reverts)."),
+                    )
+                    .child(div().flex().flex_col().gap_2().children(theme_grid_rows))
+                    .when_some(
+                        mica_fallback_status_note(
+                            &state.draft.ui_theme,
+                            mica_availability(),
                         ),
-                ),
-                stacked_row(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_size(TYPE_BODY)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(chrome_text)
-                                .child("Accent Color Override"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_1p5()
-                                .child({
-                                    let active = state.draft.ui_accent_override.is_none();
-                                    let act = on_action.clone();
-                                    div()
-                                        .id("accent-default")
-                                        .h(px(28.0))
-                                        .px_2p5()
-                                        .border_1()
-                                        .border_color(if active { accent } else { chrome_border })
-                                        .bg(if active {
-                                            surface_selected
-                                        } else {
-                                            Hsla::transparent_black()
-                                        })
-                                        .hover(move |s| s.bg(surface_hover))
-                                        .cursor_pointer()
-                                        .flex()
-                                        .items_center()
-                                        .font_family(mono.clone())
-                                        .text_size(TYPE_MICRO)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(if active { chrome_text } else { chrome_muted })
-                                        .on_click(move |_, window, cx| {
-                                            act(SettingsAction::SetAccentOverride(None), window, cx);
-                                        })
-                                        .child("THEME DEFAULT")
-                                })
-                                .children(ACCENT_PRESETS.iter().map(|preset| {
-                                    let active = state.draft.ui_accent_override.as_deref() == Some(preset.id);
-                                    let act = on_action.clone();
-                                    let pid = preset.id.to_string();
-                                    div()
-                                        .id(SharedString::from(format!("accent-{}", preset.id)))
-                                        .h(px(28.0))
-                                        .px_2p5()
-                                        .border_1()
-                                        .border_color(if active {
-                                            rgb(preset.accent).into()
-                                        } else {
-                                            chrome_border
-                                        })
-                                        .bg(if active {
-                                            surface_selected
-                                        } else {
-                                            Hsla::transparent_black()
-                                        })
-                                        .hover(move |s| s.bg(surface_hover))
-                                        .cursor_pointer()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .font_family(mono.clone())
-                                        .text_size(TYPE_MICRO)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(if active { chrome_text } else { chrome_muted })
-                                        .on_click(move |_, window, cx| {
-                                            act(
-                                                SettingsAction::SetAccentOverride(Some(pid.clone())),
-                                                window,
-                                                cx,
-                                            );
-                                        })
-                                        .child(swatch_dot(preset.accent, chrome_border))
-                                        .child(preset.name)
-                                })),
-                        ),
-                ),
-            ],
+                        |el, note| {
+                            el.child(
+                                div()
+                                    .id("mica-fallback-status-note")
+                                    .pt_1()
+                                    .text_size(TYPE_MICRO)
+                                    .line_height(px(16.0))
+                                    .text_color(chrome_muted)
+                                    .child(note),
+                            )
+                        },
+                    ),
+            )],
             cx,
         ))
         .child(settings_section(

@@ -6,7 +6,6 @@ use chronophoto_ui::components::actions::GridCellButton;
 use chronophoto_ui::components::indicators::{
     AlertBanner, GridBadge, GridProgressTrack, GridStatusDot,
 };
-use chronophoto_ui::components::layout::GridSectionHeader;
 use chronophoto_ui::components::navigation::{Accordion, AccordionItem, AccordionMode};
 use chronophoto_ui::components::shared::{AlertTone, BadgeTone, CellBorder, GridTone};
 use chronophoto_ui::theme::ChronoAppExt;
@@ -18,7 +17,9 @@ use gpui_kit::*;
 use posthaze_engine::{DownloadId, DownloadState, SegmentProgress};
 
 use crate::motion::RowMotionSample;
-use crate::view_model::{DownloadRowView, format_bytes, normalize_byte_map_segments};
+use crate::view_model::{
+    DownloadRowView, format_bytes, normalize_byte_map_segments, progress_bar_colors,
+};
 
 pub(crate) struct InspectorCallbacks<F1, F2, F3> {
     pub on_restart_fresh: F1,
@@ -29,7 +30,6 @@ pub(crate) struct InspectorCallbacks<F1, F2, F3> {
 pub(crate) fn render_inspector<F1, F2, F3>(
     selected: Option<&DownloadRowView>,
     segments: &[SegmentProgress],
-    height: Pixels,
     collapsed: bool,
     motion: RowMotionSample,
     cx: &App,
@@ -46,104 +46,171 @@ where
     let chrome_border = palette.chrome_border.hsla();
     let chrome_text = palette.chrome_text.hsla();
     let chrome_muted = palette.chrome_muted.hsla();
-    let accent = palette.accent.hsla();
-    let info = palette.info.hsla();
     let success = palette.success.hsla();
-    let danger = palette.danger.hsla();
     let mono = Theme::global(cx).mono_font_family.clone();
 
     let on_toggle_collapse = callbacks.on_toggle_collapse;
 
-    if collapsed {
-        let summary = match selected {
-            Some(row) => {
-                let cp_ratio = (row.checkpoint_ratio() * 100.0).clamp(0.0, 100.0);
-                format!(
-                    "{} · Checkpoint: {} ({cp_ratio:.1}%)",
-                    row.filename,
-                    format_bytes(row.checkpointed_bytes)
+    let header = {
+        let mut center = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .overflow_hidden();
+
+        if let Some(row) = selected {
+            let cp_ratio = (row.checkpoint_ratio() * 100.0).clamp(0.0, 100.0);
+            center = center
+                .child(
+                    GridBadge::new(row.id.as_str().chars().take(8).collect::<String>())
+                        .tone(BadgeTone::Muted),
                 )
+                .child(
+                    div()
+                        .text_size(TYPE_BODY)
+                        .line_height(px(18.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(chrome_text)
+                        .truncate()
+                        .child(row.filename.clone()),
+                );
+
+            if collapsed {
+                center = center.child(
+                    div()
+                        .flex_1()
+                        .font_family(mono.clone())
+                        .text_size(TYPE_MICRO)
+                        .text_color(chrome_muted)
+                        .truncate()
+                        .child(format!(
+                            "· Checkpoint: {} ({cp_ratio:.1}%)",
+                            format_bytes(row.checkpointed_bytes)
+                        )),
+                );
+            } else {
+                center = center
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(mono.clone())
+                            .text_size(TYPE_MICRO)
+                            .text_color(chrome_muted)
+                            .truncate()
+                            .child(row.final_url.as_deref().unwrap_or(&row.url).to_string()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                GridBadge::new(if row.supports_ranges {
+                                    "206 MULTI-SEGMENT"
+                                } else {
+                                    "200 SINGLE-STREAM"
+                                })
+                                .tone(BadgeTone::Neutral),
+                            )
+                            .when(row.sync_on_complete, |el| {
+                                el.child(
+                                    GridBadge::new("SYNC-ON-COMPLETE").tone(BadgeTone::Neutral),
+                                )
+                            })
+                            .when_some(row.etag.clone(), |el, etag| {
+                                el.child(
+                                    GridBadge::new(format!("ETag {}", truncate_badge(&etag, 16)))
+                                        .tone(BadgeTone::Neutral),
+                                )
+                            })
+                            .when_some(row.last_modified.clone(), |el, lm| {
+                                el.child(
+                                    GridBadge::new(format!("LM {}", truncate_badge(&lm, 18)))
+                                        .tone(BadgeTone::Neutral),
+                                )
+                            }),
+                    );
             }
-            None => "No download selected".to_string(),
+        } else {
+            center = center.child(
+                div()
+                    .flex_1()
+                    .font_family(mono.clone())
+                    .text_size(TYPE_MICRO)
+                    .text_color(chrome_muted)
+                    .truncate()
+                    .child("No download selected"),
+            );
+        }
+
+        let toggle_btn = if collapsed {
+            GridCellButton::new("inspector-expand")
+                .icon(IconName::PanelBottomOpen)
+                .label("Expand")
+                .tooltip("Expand Inspector")
+                .tone(GridTone::Chrome)
+                .border(CellBorder::Start)
+                .compact(true)
+                .on_click(move |_, window, cx| on_toggle_collapse(window, cx))
+        } else {
+            GridCellButton::new("inspector-collapse")
+                .icon(IconName::PanelBottomClose)
+                .label("Collapse")
+                .tooltip("Collapse Inspector")
+                .tone(GridTone::Chrome)
+                .border(CellBorder::Start)
+                .compact(true)
+                .on_click(move |_, window, cx| on_toggle_collapse(window, cx))
         };
 
-        return div()
+        div()
             .h(px(28.0))
             .w_full()
-            .bg(chrome_bg)
-            .border_t_1()
-            .border_color(chrome_border)
+            .flex_shrink_0()
+            .when(!collapsed, |el| el.border_b_1().border_color(chrome_border))
             .flex()
             .items_center()
             .justify_between()
             .child(
                 div()
-                    .flex_1()
                     .h_full()
+                    .px_3()
+                    .bg(chrome_elevated)
+                    .border_r_1()
+                    .border_color(chrome_border)
                     .flex()
                     .items_center()
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .h_full()
-                            .px_3()
-                            .bg(chrome_elevated)
-                            .border_r_1()
-                            .border_color(chrome_border)
-                            .flex()
-                            .items_center()
-                            .font_family(mono.clone())
-                            .text_size(TYPE_HEADER)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(chrome_muted)
-                            .child("Inspector"),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .px_3()
-                            .font_family(mono)
-                            .text_size(TYPE_MICRO)
-                            .text_color(chrome_muted)
-                            .truncate()
-                            .child(summary),
-                    ),
+                    .font_family(mono.clone())
+                    .text_size(TYPE_HEADER)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(chrome_muted)
+                    .child("Inspector"),
             )
-            .child(
-                GridCellButton::new("inspector-expand")
-                    .icon(IconName::PanelBottomOpen)
-                    .label("Expand")
-                    .tooltip("Expand Inspector")
-                    .tone(GridTone::Chrome)
-                    .border(CellBorder::Start)
-                    .compact(true)
-                    .on_click(move |_, window, cx| on_toggle_collapse(window, cx)),
-            )
+            .child(center)
+            .child(toggle_btn)
+    };
+
+    if collapsed {
+        return div()
+            .size_full()
+            .flex()
+            .items_center()
+            .child(header)
             .into_any_element();
     }
 
     let Some(row) = selected else {
         return div()
-            .h(height)
-            .w_full()
-            .bg(chrome_bg)
-            .border_t_1()
-            .border_color(chrome_border)
+            .size_full()
             .flex()
             .flex_col()
-            .child(
-                GridSectionHeader::new("Byte-map inspector")
-                    .tone(GridTone::Chrome)
-                    .trailing(
-                        GridCellButton::new("inspector-collapse-empty")
-                            .icon(IconName::PanelBottomClose)
-                            .tooltip("Collapse Inspector")
-                            .tone(GridTone::Chrome)
-                            .border(CellBorder::Start)
-                            .compact(true)
-                            .on_click(move |_, window, cx| on_toggle_collapse(window, cx)),
-                    ),
-            )
+            .child(header)
             .child(
                 div()
                     .flex_1()
@@ -176,99 +243,21 @@ where
     let id_delete = row.id.clone();
 
     div()
-        .h(height)
-        .w_full()
-        .bg(chrome_bg)
-        .border_t_1()
-        .border_color(chrome_border)
-        .px_4()
-        .py_2p5()
+        .size_full()
         .flex()
         .flex_col()
-        .gap_2()
         .overflow_hidden()
-        // Header strip: ID pill + filename + URL + stamped HTTP validator badges
+        .child(header)
         .child(
             div()
+                .flex_1()
+                .min_h_0()
+                .px_4()
+                .py_2p5()
                 .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .pb_2()
-                .border_b_1()
-                .border_color(chrome_border)
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .overflow_hidden()
-                        .child(
-                            GridBadge::new(row.id.as_str().chars().take(8).collect::<String>())
-                                .tone(BadgeTone::Muted),
-                        )
-                        .child(
-                            div()
-                                .text_size(TYPE_BODY)
-                                .line_height(px(18.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(chrome_text)
-                                .truncate()
-                                .child(row.filename.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .font_family(mono.clone())
-                                .text_size(TYPE_MICRO)
-                                .line_height(px(16.0))
-                                .text_color(chrome_muted)
-                                .truncate()
-                                .child(row.final_url.as_deref().unwrap_or(&row.url).to_string()),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .child(
-                            GridBadge::new(if row.supports_ranges {
-                                "206 MULTI-SEGMENT"
-                            } else {
-                                "200 SINGLE-STREAM"
-                            })
-                            .tone(BadgeTone::Neutral),
-                        )
-                        .when(row.sync_on_complete, |el| {
-                            el.child(GridBadge::new("SYNC-ON-COMPLETE").tone(BadgeTone::Neutral))
-                        })
-                        .when_some(row.etag.clone(), |el, etag| {
-                            el.child(
-                                GridBadge::new(format!("ETag {}", truncate_badge(&etag, 16)))
-                                    .tone(BadgeTone::Neutral),
-                            )
-                        })
-                        .when_some(row.last_modified.clone(), |el, lm| {
-                            el.child(
-                                GridBadge::new(format!("LM {}", truncate_badge(&lm, 18)))
-                                    .tone(BadgeTone::Neutral),
-                            )
-                        })
-                        .child(
-                            div().h(px(26.0)).child(
-                                GridCellButton::new("inspector-collapse")
-                                    .icon(IconName::PanelBottomClose)
-                                    .tooltip("Collapse Inspector")
-                                    .tone(GridTone::Chrome)
-                                    .border(CellBorder::Both)
-                                    .compact(true)
-                                    .on_click(move |_, window, cx| on_toggle_collapse(window, cx)),
-                            ),
-                        ),
-                ),
-        )
+                .flex_col()
+                .gap_2()
+                .overflow_hidden()
         // Diagnostic & Errata Strip for Failed Downloads
         .when(row.state == DownloadState::Failed, |el| {
             let diag = crate::errors::describe_error(
@@ -290,7 +279,7 @@ where
                                 .icon(IconName::RotateCcw)
                                 .label("Restart fresh")
                                 .tooltip("Restart Fresh")
-                                .tone(GridTone::Primary)
+                                .tone(GridTone::Chrome)
                                 .border(CellBorder::Start)
                                 .compact(true)
                                 .on_click(move |_, window, cx| {
@@ -365,13 +354,18 @@ where
                                 .child(format!("100% ({total_label})")),
                         ),
                 )
-                .child(
+                .child({
+                    let bar_colors = progress_bar_colors(row.state, &palette);
                     GridProgressTrack::new("inspector-progress")
                         .height(px(22.0))
                         .border_color(if motion.completion_flash > 0.05 {
-                            success.opacity(0.35 + 0.65 * motion.completion_flash)
+                            bar_colors
+                                .completion_flash
+                                .opacity(0.35 + 0.65 * motion.completion_flash)
                         } else if motion.split_flash > 0.05 {
-                            accent.opacity(0.35 + 0.65 * motion.split_flash)
+                            bar_colors
+                                .split_flash
+                                .opacity(0.35 + 0.65 * motion.split_flash)
                         } else {
                             chrome_border
                         })
@@ -380,13 +374,13 @@ where
                             let inflight_el = div()
                                 .h_full()
                                 .w(relative(seg.inflight_fill_ratio))
-                                .bg(accent);
+                                .bg(bar_colors.inflight);
                             div()
                                 .h_full()
                                 .w(relative(seg.width_ratio))
                                 .when(idx > 0, |el| {
                                     el.border_l_1().border_color(if motion.split_flash > 0.05 {
-                                        accent.opacity(motion.split_flash)
+                                        bar_colors.split_flash.opacity(motion.split_flash)
                                     } else {
                                         chrome_bg
                                     })
@@ -399,10 +393,8 @@ where
                                         .w(relative(seg.checkpoint_fill_ratio))
                                         .bg(if seg.completed && row.state == DownloadState::Completed {
                                             success
-                                        } else if row.state == DownloadState::Failed {
-                                            danger
                                         } else {
-                                            info
+                                            bar_colors.checkpoint
                                         }),
                                 )
                                 .child(if is_active && seg.inflight_fill_ratio > 0.0 {
@@ -418,9 +410,10 @@ where
                                 } else {
                                     inflight_el.into_any_element()
                                 })
-                        })),
-                )
-                .child(
+                        }))
+                })
+                .child({
+                    let bar_colors = progress_bar_colors(row.state, &palette);
                     div()
                         .flex()
                         .items_center()
@@ -439,7 +432,11 @@ where
                                         .flex()
                                         .items_center()
                                         .gap_1p5()
-                                        .child(GridStatusDot::new(info).size(9.0).round(false))
+                                        .child(
+                                            GridStatusDot::new(bar_colors.checkpoint)
+                                                .size(9.0)
+                                                .round(false),
+                                        )
                                         .child("Disk Checkpoint (Writer-Ack)"),
                                 )
                                 .child(
@@ -447,7 +444,11 @@ where
                                         .flex()
                                         .items_center()
                                         .gap_1p5()
-                                        .child(GridStatusDot::new(accent).size(9.0).round(false))
+                                        .child(
+                                            GridStatusDot::new(bar_colors.inflight)
+                                                .size(9.0)
+                                                .round(false),
+                                        )
                                         .child("In-Flight Network Cursor"),
                                 ),
                         )
@@ -457,8 +458,8 @@ where
                                 format_bytes(row.checkpointed_bytes),
                                 format_bytes(inflight_delta),
                             )),
-                        ),
-                ),
+                        )
+                }),
         )
         // Compact Tabular Segment Grid (collapsible secondary disclosure)
         .child(
@@ -499,7 +500,7 @@ where
                                 } else if seg.cursor > seg.start
                                     && row.state == DownloadState::Active
                                 {
-                                    ("RECV", accent)
+                                    ("RECV", chrome_text)
                                 } else {
                                     ("WAIT", chrome_muted)
                                 };
@@ -576,7 +577,7 @@ where
                             })),
                     )),
                 ),
-        )
+        ))
         .into_any_element()
 }
 

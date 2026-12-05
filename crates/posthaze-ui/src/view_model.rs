@@ -3,6 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use chronophoto_ui::motion::blend_hsla;
+use chronophoto_ui::palette::ThemePalette;
+use gpui_kit::Hsla;
 use gpui_kit::assets::IconName;
 use posthaze_engine::{
     DownloadCategory, DownloadId, DownloadRecord, DownloadState, EngineEvent, FailureKind,
@@ -11,17 +14,63 @@ use posthaze_engine::{
 
 use crate::bridge::EngineSnapshot;
 
+/// Resolved dual-tone colors for a download progress bar and its transient flashes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProgressBarColors {
+    /// Writer-acknowledged disk checkpoint fill color.
+    pub checkpoint: Hsla,
+    /// In-flight network cursor fill color.
+    pub inflight: Hsla,
+    /// Border/divider flash color when dynamic work-stealing bisects a segment.
+    pub split_flash: Hsla,
+    /// Border flash color when a download transitions to `Completed`.
+    pub completion_flash: Hsla,
+}
+
+/// Maps `state` and `palette` into cohesive accent-driven progress bar colors.
+///
+/// Active and probing downloads use `palette.accent` for the writer-acknowledged
+/// checkpoint and a blended `accent`/`info` companion for the in-flight cursor.
+/// Paused and queued downloads use a muted accent tint; terminal states retain
+/// their semantic `success`, `danger`, or `muted` roles.
+pub fn progress_bar_colors(state: DownloadState, palette: &ThemePalette) -> ProgressBarColors {
+    let accent = palette.accent.hsla();
+    let info = palette.info.hsla();
+    let success = palette.success.hsla();
+    let warning = palette.warning.hsla();
+    let danger = palette.danger.hsla();
+    let muted = palette.surface_muted.hsla();
+
+    let (checkpoint, inflight) = match state {
+        DownloadState::Active | DownloadState::Probing => {
+            (accent, blend_hsla(accent, info, 0.35).opacity(0.55))
+        }
+        DownloadState::Paused | DownloadState::Queued => {
+            (blend_hsla(accent, muted, 0.55), accent.opacity(0.25))
+        }
+        DownloadState::Completed => (success, Hsla::transparent_black()),
+        DownloadState::Failed => (danger, danger.opacity(0.35)),
+        DownloadState::Cancelled => (muted.opacity(0.55), Hsla::transparent_black()),
+    };
+
+    ProgressBarColors {
+        checkpoint,
+        inflight,
+        split_flash: warning,
+        completion_flash: success,
+    }
+}
+
 /// Default width (in logical pixels) of the left filter & telemetry rail.
-pub const DEFAULT_SIDEBAR_WIDTH: f32 = 220.0;
-/// Minimum allowed expanded width (in logical pixels) of the left filter & telemetry rail.
-pub const MIN_SIDEBAR_WIDTH: f32 = 180.0;
+pub const DEFAULT_SIDEBAR_WIDTH: f32 = 170.0;
 /// Maximum allowed expanded width (in logical pixels) of the left filter & telemetry rail.
-pub const MAX_SIDEBAR_WIDTH: f32 = 380.0;
+pub const MAX_SIDEBAR_WIDTH: f32 = 170.0;
 /// Width (in logical pixels) of the collapsed left icon rail.
 pub const RAIL_SIDEBAR_WIDTH: f32 = 52.0;
-/// Dragging narrower than this threshold snaps the sidebar into the icon rail.
-pub const SIDEBAR_RAIL_SNAP_THRESHOLD: f32 = 130.0;
-/// Magnetic snap radius (in logical pixels) around canonical sidebar landmarks.
+/// Width (in logical pixels) below which the sidebar renders its compact icon-rail layout.
+pub const SIDEBAR_RAIL_LAYOUT_THRESHOLD: f32 = 130.0;
+/// Magnetic snap radius (in logical pixels) around the two sidebar snap points
+/// ([`RAIL_SIDEBAR_WIDTH`] and [`DEFAULT_SIDEBAR_WIDTH`]).
 pub const SIDEBAR_MAGNETIC_SNAP_RADIUS: f32 = 8.0;
 
 /// Default height (in logical pixels) of the bottom selected-download inspector.
@@ -46,20 +95,35 @@ pub fn apply_magnetic_detent(value: f32, target: f32, radius: f32) -> (f32, bool
     }
 }
 
-/// Clamps the left sidebar width to `[MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH]`.
+/// Clamps the left sidebar width to `[RAIL_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH]`.
 pub fn clamp_sidebar_width(width: f32) -> f32 {
-    width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH)
+    width.clamp(RAIL_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH)
 }
 
-/// Resolves `(collapsed, expanded_width)` while dragging the left sidebar divider.
-/// Dragging below [`SIDEBAR_RAIL_SNAP_THRESHOLD`] snaps to the icon rail while
-/// preserving `previous_expanded_width`.
-pub fn resolve_sidebar_drag(dragged_width: f32, previous_expanded_width: f32) -> (bool, f32) {
-    if dragged_width < SIDEBAR_RAIL_SNAP_THRESHOLD {
-        (true, clamp_sidebar_width(previous_expanded_width))
-    } else {
-        (false, clamp_sidebar_width(dragged_width))
+/// Resolves `(collapsed, expanded_width, did_snap)` while dragging the left sidebar divider.
+///
+/// Resizing is freeform across `[RAIL_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH]` with only two
+/// magnetic snap points: [`RAIL_SIDEBAR_WIDTH`] (collapsed rail) and
+/// [`DEFAULT_SIDEBAR_WIDTH`]. When snapped to the rail, `previous_expanded_width` is
+/// preserved (or defaulted to [`DEFAULT_SIDEBAR_WIDTH`] if it was too narrow) so the
+/// expand button restores a readable width.
+pub fn resolve_sidebar_drag(dragged_width: f32, previous_expanded_width: f32) -> (bool, f32, bool) {
+    let clamped = clamp_sidebar_width(dragged_width);
+    let (rail_snapped, did_snap_rail) =
+        apply_magnetic_detent(clamped, RAIL_SIDEBAR_WIDTH, SIDEBAR_MAGNETIC_SNAP_RADIUS);
+    if did_snap_rail {
+        let _ = rail_snapped;
+        let restored = if previous_expanded_width > SIDEBAR_RAIL_LAYOUT_THRESHOLD {
+            clamp_sidebar_width(previous_expanded_width)
+        } else {
+            DEFAULT_SIDEBAR_WIDTH
+        };
+        return (true, restored, true);
     }
+
+    let (default_snapped, did_snap_default) =
+        apply_magnetic_detent(clamped, DEFAULT_SIDEBAR_WIDTH, SIDEBAR_MAGNETIC_SNAP_RADIUS);
+    (false, default_snapped, did_snap_default)
 }
 
 /// Clamps the bottom inspector height to `[MIN_INSPECTOR_HEIGHT, MAX_INSPECTOR_HEIGHT]`.
@@ -1645,7 +1709,6 @@ impl QueueController {
             .map(|r| r.id.clone())
             .collect();
         Some(SelectionToolbar {
-            count: selected.len(),
             cancel_ids: pause_ids.clone(),
             pause_ids,
             resume_ids,
@@ -1659,8 +1722,6 @@ impl QueueController {
 /// `Cancel`), each limited to the selected `Download`s it applies to.
 #[derive(Debug, Clone)]
 pub struct SelectionToolbar {
-    /// Number of selected `Download`s.
-    pub count: usize,
     /// Selected `Download`s that can be paused (`Active`, `Queued`, `Probing`).
     pub pause_ids: Vec<DownloadId>,
     /// Selected `Download`s whose primary action is `Resume`.
@@ -1723,7 +1784,6 @@ mod tests {
         ctrl.toggle_select(id2.clone());
         ctrl.toggle_select(id3);
         let mixed = ctrl.selection_toolbar().unwrap();
-        assert_eq!(mixed.count, 3);
         assert_eq!(mixed.pause_ids, vec![id1]);
         assert_eq!(mixed.resume_ids, vec![id2.clone()]);
         assert_eq!(mixed.restart_ids, vec![id2]);
@@ -1919,18 +1979,56 @@ mod tests {
     }
 
     #[test]
+    fn progress_bar_colors_follow_accent_and_semantic_states() {
+        use chronophoto_ui::palette::{CHRONOPHOTOGRAPHIC, MICA_DARK, MICA_LIGHT};
+
+        for palette in [CHRONOPHOTOGRAPHIC, MICA_DARK, MICA_LIGHT] {
+            let active = progress_bar_colors(DownloadState::Active, &palette);
+            assert_eq!(active.checkpoint, palette.accent.hsla());
+            assert_ne!(active.checkpoint, active.inflight);
+            assert_eq!(active.split_flash, palette.warning.hsla());
+
+            let paused = progress_bar_colors(DownloadState::Paused, &palette);
+            assert_ne!(paused.checkpoint, active.checkpoint);
+
+            let completed = progress_bar_colors(DownloadState::Completed, &palette);
+            assert_eq!(completed.checkpoint, palette.success.hsla());
+            assert_eq!(completed.completion_flash, palette.success.hsla());
+
+            let failed = progress_bar_colors(DownloadState::Failed, &palette);
+            assert_eq!(failed.checkpoint, palette.danger.hsla());
+
+            let cancelled = progress_bar_colors(DownloadState::Cancelled, &palette);
+            assert_eq!(cancelled.inflight, Hsla::transparent_black());
+        }
+    }
+
+    #[test]
     fn clamps_panel_dimensions_within_bounds() {
-        assert_eq!(clamp_sidebar_width(50.0), MIN_SIDEBAR_WIDTH);
-        assert_eq!(clamp_sidebar_width(260.0), 260.0);
+        assert_eq!(clamp_sidebar_width(20.0), RAIL_SIDEBAR_WIDTH);
+        assert_eq!(clamp_sidebar_width(140.0), 140.0);
+        assert_eq!(clamp_sidebar_width(170.0), MAX_SIDEBAR_WIDTH);
         assert_eq!(clamp_sidebar_width(900.0), MAX_SIDEBAR_WIDTH);
 
         assert_eq!(clamp_inspector_height(40.0), MIN_INSPECTOR_HEIGHT);
         assert_eq!(clamp_inspector_height(310.0), 310.0);
         assert_eq!(clamp_inspector_height(800.0), MAX_INSPECTOR_HEIGHT);
 
-        assert_eq!(resolve_sidebar_drag(110.0, 260.0), (true, 260.0));
-        assert_eq!(resolve_sidebar_drag(130.0, 260.0), (false, MIN_SIDEBAR_WIDTH));
-        assert_eq!(resolve_sidebar_drag(250.0, 220.0), (false, 250.0));
+        assert_eq!(resolve_sidebar_drag(56.0, 160.0), (true, 160.0, true));
+        assert_eq!(
+            resolve_sidebar_drag(56.0, 90.0),
+            (true, DEFAULT_SIDEBAR_WIDTH, true)
+        );
+        assert_eq!(resolve_sidebar_drag(65.0, 170.0), (false, 65.0, false));
+        assert_eq!(resolve_sidebar_drag(130.0, 170.0), (false, 130.0, false));
+        assert_eq!(
+            resolve_sidebar_drag(165.0, 150.0),
+            (false, DEFAULT_SIDEBAR_WIDTH, true)
+        );
+        assert_eq!(
+            resolve_sidebar_drag(250.0, 170.0),
+            (false, MAX_SIDEBAR_WIDTH, true)
+        );
 
         assert_eq!(resolve_inspector_drag(60.0, 280.0), (true, 280.0));
         assert_eq!(resolve_inspector_drag(90.0, 280.0), (false, MIN_INSPECTOR_HEIGHT));

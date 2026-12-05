@@ -1161,6 +1161,31 @@ impl DownloadStore {
         Ok(())
     }
 
+    /// Updates `category_id` and `output_dir` after post-probe categorization resolves a folder.
+    pub(crate) async fn update_download_category_and_dir(
+        &self,
+        id: &DownloadId,
+        category_id: &str,
+        output_dir: &Path,
+    ) -> Result<(), EngineError> {
+        let now = unix_now();
+        let dir_str = output_dir.to_string_lossy().into_owned();
+        sqlx::query(
+            "UPDATE downloads
+             SET category_id = ?,
+                 output_dir = ?,
+                 updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(category_id)
+        .bind(dir_str)
+        .bind(now)
+        .bind(id.as_str())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Deletes a `Download` record and its cascaded `Segment`s.
     pub(crate) async fn delete_download(&self, id: &DownloadId) -> Result<(), EngineError> {
         sqlx::query("DELETE FROM downloads WHERE id = ?")
@@ -1402,7 +1427,7 @@ async fn upsert_segments_in_tx(
     Ok(())
 }
 
-fn normalize_folder_path(dir: &Path) -> String {
+pub(crate) fn normalize_folder_path(dir: &Path) -> String {
     let raw = dir.to_string_lossy().trim().to_string();
     if raw.is_empty() {
         return String::new();

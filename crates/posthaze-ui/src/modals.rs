@@ -7,12 +7,15 @@ use chronophoto_ui::components::actions::GridCellButton;
 use chronophoto_ui::components::feedback::Spinner;
 use chronophoto_ui::components::forms::{GridCompactInputRow, GridInputBox};
 use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack, GridStatusDot};
-use chronophoto_ui::components::layout::GridKvRow;
+use chronophoto_ui::components::layout::{
+    GridKvRow, PaneBay, PaneBayTone, PanePlate, PanePlateTone,
+};
 use chronophoto_ui::components::navigation::{
     Accordion, AccordionItem, AccordionMode, GridCheckOptionRow,
 };
 use chronophoto_ui::components::overlays::{GridModalFooter, ModalBackdrop, ModalPlate};
 use chronophoto_ui::components::shared::{BadgeTone, CellBorder, ControlSized as _, GridTone};
+use chronophoto_ui::palette::ThemeBackdrop;
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{
     RADIUS_BADGE, RADIUS_CONTROL, TYPE_BODY, TYPE_HEADING, TYPE_MICRO,
@@ -222,15 +225,18 @@ pub(crate) fn render_preflight_card(
     let chrome_border = palette.chrome_border.hsla();
     let chrome_text = palette.chrome_text.hsla();
     let chrome_muted = palette.chrome_muted.hsla();
-    let surface_bg = palette.surface_bg.hsla();
     let surface_hover = palette.surface_hover.hsla();
     let input_bg = palette.input_bg.hsla();
     let track_bg = palette.track_bg.hsla();
-    let accent = palette.accent.hsla();
     let info_color = palette.info.hsla();
     let success = palette.success.hsla();
     let danger = palette.danger.hsla();
     let mono = Theme::global(cx).mono_font_family.clone();
+    let plate_tone = if palette.backdrop == ThemeBackdrop::Mica {
+        PanePlateTone::ChromeElevated
+    } else {
+        PanePlateTone::Surface
+    };
 
     match state {
         PreflightModalState::Probing { url, headers } => div()
@@ -240,35 +246,50 @@ pub(crate) fn render_preflight_card(
             .flex()
             .flex_col()
             .child(
-                div()
-                    .w_full()
-                    .h(px(3.0))
-                    .bg(track_bg)
+                PaneBay::new("preflight-probing-bay")
+                    .axis(Axis::Vertical)
+                    .tone(PaneBayTone::Chrome)
+                    .gutter(px(0.0))
+                    .px(px(8.0))
+                    .pt(px(0.0))
+                    .pb(px(8.0))
+                    .flex_1()
                     .overflow_hidden()
                     .child(
-                        div()
-                            .w(px(120.0))
-                            .h_full()
-                            .bg(accent)
-                            .with_animation(
-                                "preflight-shutter-sweep",
-                                Animation::new(Duration::from_millis(1050))
-                                    .repeat()
-                                    .with_easing(ease_in_out),
-                                |el, delta| el.ml(px(-40.0 + delta * 460.0)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .p_3()
-                    .bg(surface_bg)
-                    .flex()
-                    .flex_col()
-                    .gap_2()
+                        PanePlate::new("preflight-probing-plate")
+                            .tone(plate_tone)
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(3.0))
+                                    .bg(track_bg)
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .w(px(120.0))
+                                            .h_full()
+                                            .bg(info_color)
+                                            .with_animation(
+                                                "preflight-shutter-sweep",
+                                                Animation::new(Duration::from_millis(1050))
+                                                    .repeat()
+                                                    .with_easing(ease_in_out),
+                                                |el, delta| el.ml(px(-40.0 + delta * 460.0)),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .p_3()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
                     .child(
                         div()
                             .flex()
@@ -296,7 +317,7 @@ pub(crate) fn render_preflight_card(
                                         div()
                                             .font_family(mono.clone())
                                             .text_size(TYPE_MICRO)
-                                            .text_color(accent)
+                                            .text_color(info_color)
                                             .child("HEAD / RANGE"),
                                     ),
                             ),
@@ -319,6 +340,8 @@ pub(crate) fn render_preflight_card(
                                 .child(format!("Sending {} custom header(s)", headers.len())),
                         )
                     }),
+                            ),
+                    ),
             )
             .child(
                 div().bg(chrome_bg).child(
@@ -347,20 +370,26 @@ pub(crate) fn render_preflight_card(
                 .w_full()
                 .flex_1()
                 .min_h_0()
-                .border_t_2()
-                .border_color(danger)
                 .flex()
                 .flex_col()
                 .child(
-                    div()
-                        .w_full()
+                    PaneBay::new("preflight-error-bay")
+                        .axis(Axis::Vertical)
+                        .tone(PaneBayTone::Chrome)
+                        .gutter(px(0.0))
+                        .px(px(8.0))
+                        .pt(px(0.0))
+                        .pb(px(8.0))
                         .flex_1()
-                        .min_h_0()
-                        .p_3()
-                        .bg(surface_bg)
-                        .flex()
-                        .flex_col()
-                        .gap_2()
+                        .overflow_hidden()
+                        .child(
+                            PanePlate::new("preflight-error-plate")
+                                .tone(plate_tone)
+                                .border_color(danger)
+                                .flex_1()
+                                .min_h_0()
+                                .p_3()
+                                .gap_2()
                         .child(
                             div()
                                 .flex()
@@ -411,6 +440,7 @@ pub(crate) fn render_preflight_card(
                                     .child(tip),
                             )
                         }),
+                        ),
                 )
                 .child(
                     div().bg(chrome_bg).child(
@@ -437,8 +467,8 @@ pub(crate) fn render_preflight_card(
                             .child(
                                 GridCellButton::new("probe-retry")
                                     .icon(IconName::RefreshCw)
-                                    .label("RETRY")
-                                    .tone(GridTone::Primary)
+                                    .label("Retry")
+                                    .tone(GridTone::Chrome)
                                     .border(CellBorder::Start)
                                     .on_click(move |_, window, cx| {
                                         on_retry(
@@ -534,15 +564,22 @@ pub(crate) fn render_preflight_card(
                 .flex()
                 .flex_col()
                 .child(
-                    div()
-                        .w_full()
+                    PaneBay::new("preflight-resolved-bay")
+                        .axis(Axis::Vertical)
+                        .tone(PaneBayTone::Chrome)
+                        .gutter(px(0.0))
+                        .px(px(8.0))
+                        .pt(px(0.0))
+                        .pb(px(8.0))
                         .flex_1()
-                        .min_h_0()
-                        .px_4()
-                        .py_3()
-                        .bg(surface_bg)
-                        .flex()
-                        .flex_col()
+                        .overflow_hidden()
+                        .child(
+                            PanePlate::new("preflight-resolved-plate")
+                                .tone(plate_tone)
+                                .flex_1()
+                                .min_h_0()
+                                .px_4()
+                                .py_3()
                 .when(*active_tab == PreflightTab::General, |el| {
                     el.child(
                         div()
@@ -607,7 +644,7 @@ pub(crate) fn render_preflight_card(
                                         .cursor_pointer()
                                         .when(ext_is_locked && ext_has_value, |el| {
                                             el.bg(chrome_elevated)
-                                                .text_color(accent)
+                                                .text_color(chrome_text)
                                                 .hover(move |s| s.bg(surface_hover))
                                         })
                                         .when(!(ext_is_locked && ext_has_value), |el| {
@@ -691,7 +728,7 @@ pub(crate) fn render_preflight_card(
                                                             .when(is_auto_matched, |el| {
                                                                 el.child(
                                                                     GridBadge::new("AUTO")
-                                                                        .tone(BadgeTone::Accent),
+                                                                        .tone(BadgeTone::Neutral),
                                                                 )
                                                             }),
                                                     )
@@ -810,7 +847,7 @@ pub(crate) fn render_preflight_card(
                         } else if is_completed_present {
                             success
                         } else {
-                            accent
+                            info_color
                         };
                         let on_dup_primary = on_open_duplicate.clone();
                         let on_dup_secondary = on_open_duplicate.clone();
@@ -910,7 +947,7 @@ pub(crate) fn render_preflight_card(
                                         .text_color(chrome_text)
                                         .cursor_pointer()
                                         .hover(move |s| {
-                                            s.bg(surface_hover).border_color(accent)
+                                            s.bg(surface_hover).border_color(chrome_text)
                                         })
                                         .on_click(move |_, window, cx| {
                                             on_dup_primary(primary_action.clone(), window, cx);
@@ -951,11 +988,7 @@ pub(crate) fn render_preflight_card(
                                             )
                                             .child(
                                                 div()
-                                                    .text_color(if info.supports_ranges {
-                                                        accent
-                                                    } else {
-                                                        chrome_muted
-                                                    })
+                                                    .text_color(chrome_muted)
                                                     .child(segment_meta),
                                             ),
                                     )
@@ -1013,10 +1046,8 @@ pub(crate) fn render_preflight_card(
                                             .children((0..segment_count).map(|idx| {
                                                 let fill = if !info.supports_ranges {
                                                     chrome_muted.opacity(0.45)
-                                                } else if idx == 0 {
-                                                    accent
                                                 } else {
-                                                    info_color.opacity(0.85)
+                                                    palette.accent.hsla().opacity(0.85)
                                                 };
                                                 div()
                                                     .flex_1()
@@ -1079,7 +1110,7 @@ pub(crate) fn render_preflight_card(
                                                         })
                                                         .child(
                                                             GridBadge::new("cURL")
-                                                                .tone(BadgeTone::Accent),
+                                                                .tone(BadgeTone::Neutral),
                                                         ),
                                                 ),
                                         )
@@ -1090,44 +1121,45 @@ pub(crate) fn render_preflight_card(
                             )),
                     )
                 }),
+                        ),
                 )
-                .child(div().w_full().h(px(1.0)).bg(chrome_border))
                 .child(
-                    div()
-                        .h(px(34.0))
-                        .w_full()
-                        .bg(chrome_bg)
-                        .flex()
-                        .justify_end()
-                        .child(
-                            GridCellButton::new("pf-cancel")
-                                .icon(IconName::X)
-                                .label("Cancel")
-                                .tone(GridTone::Chrome)
-                                .border(CellBorder::Start)
-                                .on_click(move |_, window, cx| on_close(window, cx)),
-                        )
-                        .when(show_add_paused, |el| {
-                            el.child(
-                                GridCellButton::new("pf-queue")
-                                    .icon(IconName::Clock)
-                                    .label("ADD PAUSED")
-                                    .tooltip(
-                                        "Save to list in Paused state without starting transfer",
-                                    )
+                    div().bg(chrome_bg).child(
+                        GridModalFooter::new()
+                            .tone(GridTone::Chrome)
+                            .child(
+                                GridCellButton::new("pf-cancel")
+                                    .icon(IconName::X)
+                                    .label("Cancel")
                                     .tone(GridTone::Chrome)
                                     .border(CellBorder::Start)
-                                    .on_click(move |_, window, cx| confirm_queue(false, window, cx)),
+                                    .on_click(move |_, window, cx| on_close(window, cx)),
                             )
-                        })
-                        .child(
-                            GridCellButton::new("pf-now")
-                                .icon(IconName::Download)
-                                .label("DOWNLOAD NOW")
-                                .tone(GridTone::Primary)
-                                .border(CellBorder::Start)
-                                .on_click(move |_, window, cx| confirm_now(true, window, cx)),
-                        ),
+                            .when(show_add_paused, |el| {
+                                el.child(
+                                    GridCellButton::new("pf-queue")
+                                        .icon(IconName::Clock)
+                                        .label("Add Paused")
+                                        .tooltip(
+                                            "Save to list in Paused state without starting transfer",
+                                        )
+                                        .tone(GridTone::Chrome)
+                                        .border(CellBorder::Start)
+                                        .on_click(move |_, window, cx| {
+                                            confirm_queue(false, window, cx)
+                                        }),
+                                )
+                            })
+                            .child(
+                                GridCellButton::new("pf-now")
+                                    .icon(IconName::Download)
+                                    .label("Download Now")
+                                    .tone(GridTone::Chrome)
+                                    .rest_fg(chrome_text)
+                                    .border(CellBorder::Start)
+                                    .on_click(move |_, window, cx| confirm_now(true, window, cx)),
+                            ),
+                    ),
                 )
         }
     }

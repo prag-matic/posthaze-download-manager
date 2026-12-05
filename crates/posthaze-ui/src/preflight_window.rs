@@ -9,7 +9,7 @@ use chronophoto_ui::platform::{
     sync_theme_and_backdrops,
 };
 use chronophoto_ui::theme::ChronoAppExt;
-use chronophoto_ui::tokens::TYPE_HEADER;
+use chronophoto_ui::tokens::TYPE_MICRO;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{Theme, TitleBar};
 use gpui_kit::prelude::FluentBuilder;
@@ -86,7 +86,7 @@ impl PreflightWindow {
         let active_palette = cx.chrono().palette;
         let main_app_for_fallback = main_app.clone();
         let fallback_theme = settings.ui_theme.clone();
-        let fallback_accent = settings.ui_accent_override.clone();
+        let fallback_accent: Option<String> = None;
 
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -820,14 +820,15 @@ impl PreflightWindow {
     }
 
     fn render_titlebar(&self, cx: &Context<Self>) -> impl IntoElement {
-        let palette = cx.chrono().palette;
-        let titlebar_bg = palette.titlebar_bg.hsla();
+        let chrono = cx.chrono();
+        let palette = chrono.palette;
+        let control_radius = chrono.tokens.radii.control;
+        let chrome_bg = palette.chrome_bg.hsla();
         let chrome_border = palette.chrome_border.hsla();
         let chrome_elevated = palette.chrome_elevated.hsla();
+        let chrome_hover = palette.chrome_hover.hsla();
         let chrome_text = palette.chrome_text.hsla();
         let chrome_muted = palette.chrome_muted.hsla();
-        let surface_hover = palette.surface_hover.hsla();
-        let accent = palette.accent.hsla();
         let mono = Theme::global(cx).mono_font_family.clone();
 
         let active_tab = match &self.state {
@@ -838,107 +839,133 @@ impl PreflightWindow {
         let e_opts = cx.entity().clone();
 
         TitleBar::new()
-            .bg(titlebar_bg)
-            .border_color(chrome_border)
+            .h(px(40.0))
+            .pl(px(8.0))
+            .pr(px(6.0))
+            .bg(chrome_bg)
+            .border_b_0()
             .child(
                 div()
+                    .w_full()
                     .h_full()
                     .flex()
                     .items_center()
-                    .child(BrandPlate::new("POSTHAZE").logo_svg(BRAND_LOGO_SVG))
+                    .gap_2()
+                    .child(
+                        div()
+                            .h(px(24.0))
+                            .when(active_tab.is_none(), |el| el.pr_2p5())
+                            .rounded(control_radius)
+                            .border_1()
+                            .border_color(chrome_border)
+                            .bg(chrome_elevated)
+                            .overflow_hidden()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
+                                    .when(active_tab.is_some(), |el| el.mr(px(-1.0)))
+                                    .child(BrandPlate::new("POSTHAZE").logo_svg(BRAND_LOGO_SVG)),
+                            )
+                            .when(active_tab.is_none(), |el| {
+                                el.child(
+                                    div()
+                                        .font_family(mono.clone())
+                                        .text_size(TYPE_MICRO)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(chrome_muted)
+                                        .child("ADD DOWNLOAD"),
+                                )
+                            }),
+                    )
                     .when_some(active_tab, |el, tab| {
                         el.child(
                             div()
-                                .id("pf-tb-add")
-                                .relative()
-                                .h_full()
-                                .px_2p5()
-                                .border_r_1()
+                                .h(px(24.0))
+                                .rounded(control_radius)
+                                .border_1()
                                 .border_color(chrome_border)
+                                .overflow_hidden()
                                 .flex()
                                 .items_center()
-                                .font_family(mono.clone())
-                                .text_size(TYPE_HEADER)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .cursor_pointer()
-                                .when(tab == PreflightTab::General, |el| {
-                                    el.bg(chrome_elevated)
-                                        .text_color(chrome_text)
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .bottom_0()
-                                                .left_0()
-                                                .right_0()
-                                                .h(px(2.0))
-                                                .bg(accent),
-                                        )
-                                })
-                                .when(tab != PreflightTab::General, |el| {
-                                    el.text_color(chrome_muted)
-                                        .hover(move |s| s.bg(surface_hover).text_color(chrome_text))
-                                })
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(move |_, window, cx| {
-                                    e_add.update(cx, |win, cx| {
-                                        win.select_tab(PreflightTab::General, window, cx);
-                                    });
-                                })
-                                .child("ADD DOWNLOAD"),
-                        )
-                        .child(
-                            div()
-                                .id("pf-tb-options")
-                                .relative()
-                                .h_full()
-                                .px_2p5()
-                                .border_r_1()
-                                .border_color(chrome_border)
-                                .flex()
-                                .items_center()
-                                .font_family(mono.clone())
-                                .text_size(TYPE_HEADER)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .cursor_pointer()
-                                .when(tab == PreflightTab::Options, |el| {
-                                    el.bg(chrome_elevated)
-                                        .text_color(chrome_text)
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .bottom_0()
-                                                .left_0()
-                                                .right_0()
-                                                .h(px(2.0))
-                                                .bg(accent),
-                                        )
-                                })
-                                .when(tab != PreflightTab::Options, |el| {
-                                    el.text_color(chrome_muted)
-                                        .hover(move |s| s.bg(surface_hover).text_color(chrome_text))
-                                })
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(move |_, window, cx| {
-                                    e_opts.update(cx, |win, cx| {
-                                        win.select_tab(PreflightTab::Options, window, cx);
-                                    });
-                                })
-                                .child("OPTIONS"),
-                        )
-                    })
-                    .when(active_tab.is_none(), |el| {
-                        el.child(
-                            div()
-                                .h_full()
-                                .px_2p5()
-                                .border_r_1()
-                                .border_color(chrome_border)
-                                .flex()
-                                .items_center()
-                                .font_family(mono)
-                                .text_size(TYPE_HEADER)
-                                .text_color(chrome_muted)
-                                .child("ADD DOWNLOAD"),
+                                .child(
+                                    div()
+                                        .id("pf-tb-add")
+                                        .h_full()
+                                        .px_2p5()
+                                        .border_r_1()
+                                        .border_color(chrome_border)
+                                        .bg(if tab == PreflightTab::General {
+                                            chrome_elevated
+                                        } else {
+                                            Hsla::transparent_black()
+                                        })
+                                        .when(tab != PreflightTab::General, |el| {
+                                            el.hover(move |s| {
+                                                s.bg(chrome_hover).text_color(chrome_text)
+                                            })
+                                        })
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .font_family(mono.clone())
+                                        .text_size(TYPE_MICRO)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(if tab == PreflightTab::General {
+                                            chrome_text
+                                        } else {
+                                            chrome_muted
+                                        })
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_click(move |_, window, cx| {
+                                            e_add.update(cx, |win, cx| {
+                                                win.select_tab(PreflightTab::General, window, cx);
+                                            });
+                                        })
+                                        .child("ADD DOWNLOAD"),
+                                )
+                                .child(
+                                    div()
+                                        .id("pf-tb-options")
+                                        .h_full()
+                                        .px_2p5()
+                                        .bg(if tab == PreflightTab::Options {
+                                            chrome_elevated
+                                        } else {
+                                            Hsla::transparent_black()
+                                        })
+                                        .when(tab != PreflightTab::Options, |el| {
+                                            el.hover(move |s| {
+                                                s.bg(chrome_hover).text_color(chrome_text)
+                                            })
+                                        })
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .font_family(mono)
+                                        .text_size(TYPE_MICRO)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(if tab == PreflightTab::Options {
+                                            chrome_text
+                                        } else {
+                                            chrome_muted
+                                        })
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_click(move |_, window, cx| {
+                                            e_opts.update(cx, |win, cx| {
+                                                win.select_tab(PreflightTab::Options, window, cx);
+                                            });
+                                        })
+                                        .child("OPTIONS"),
+                                ),
                         )
                     }),
             )
@@ -991,16 +1018,9 @@ impl Render for PreflightWindow {
                 }),
                 on_edit_url: std::rc::Rc::new(move |edit_url, window, cx| {
                     entity_edit.update(cx, |win, cx| {
-                        let main_win = win.main_window;
                         let main_app = win.main_app.clone();
-                        let _ = main_win.update(cx, |_, mw, cx| {
-                            let _ = main_app.update(cx, |app, cx| {
-                                app.url_input.update(cx, |st, cx| {
-                                    st.set_value(edit_url, mw, cx);
-                                });
-                                cx.notify();
-                            });
-                            mw.activate_window();
+                        let _ = main_app.update(cx, |app, cx| {
+                            app.open_add_url_window_with(Some(edit_url), cx);
                         });
                     });
                     window.remove_window();

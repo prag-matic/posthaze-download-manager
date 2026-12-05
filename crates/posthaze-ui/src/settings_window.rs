@@ -7,7 +7,7 @@ use chronophoto_ui::platform::{
     sync_theme_and_backdrops,
 };
 use chronophoto_ui::theme::ChronoAppExt;
-use chronophoto_ui::tokens::TYPE_HEADER;
+use chronophoto_ui::tokens::TYPE_MICRO;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::{Theme, TitleBar};
 use gpui_kit::*;
@@ -21,7 +21,7 @@ use crate::browser_integration::{
 };
 use crate::platform_hooks::{open_directory_in_shell, open_url_in_browser};
 use crate::settings_modal::{
-    SETTINGS_SIDEBAR_WIDTH, SettingsAction, SettingsModalState, SettingsTab,
+    SettingsAction, SettingsModalState, SettingsTab,
     render_settings_window_body,
 };
 use crate::updater::UpdateState;
@@ -71,7 +71,7 @@ impl SettingsWindow {
         let active_palette = cx.chrono().palette;
         let main_app_for_fallback = main_app.clone();
         let fallback_theme = settings.ui_theme.clone();
-        let fallback_accent = settings.ui_accent_override.clone();
+        let fallback_accent: Option<String> = None;
 
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -389,16 +389,11 @@ impl SettingsWindow {
             other => {
                 let updates_preview = matches!(
                     other,
-                    SettingsAction::SetTheme(_)
-                        | SettingsAction::SetAccentOverride(_)
-                        | SettingsAction::ResetToDefaults
+                    SettingsAction::SetTheme(_) | SettingsAction::ResetToDefaults
                 );
                 self.state.handle_action(other, window, cx);
                 if updates_preview {
-                    let preview = (
-                        self.state.draft.ui_theme.clone(),
-                        self.state.draft.ui_accent_override.clone(),
-                    );
+                    let preview = (self.state.draft.ui_theme.clone(), None);
                     let _ = self.main_app.update(cx, |app, _| {
                         app.set_settings_theme_preview(Some(preview));
                     });
@@ -443,38 +438,39 @@ impl SettingsWindow {
     }
 
     fn render_titlebar(&self, cx: &App) -> impl IntoElement {
-        let palette = cx.chrono().palette;
+        let chrono = cx.chrono();
+        let palette = chrono.palette;
+        let control_radius = chrono.tokens.radii.control;
         let mono = Theme::global(cx).mono_font_family.clone();
+
         TitleBar::new()
-            .pl_0()
-            .bg(palette.titlebar_bg.hsla())
-            .border_color(palette.chrome_border.hsla())
+            .h(px(40.0))
+            .pl(px(8.0))
+            .pr(px(6.0))
+            .bg(palette.chrome_bg.hsla())
+            .border_b_0()
             .child(
-                div()
-                    .w(px(SETTINGS_SIDEBAR_WIDTH))
-                    .flex_shrink_0()
-                    .h_full()
-                    .pl(px(12.0))
-                    .border_r_1()
-                    .border_color(palette.chrome_border.hsla())
-                    .flex()
-                    .items_center()
-                    .child(BrandPlate::new("POSTHAZE").logo_svg(BRAND_LOGO_SVG))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .px(px(10.0))
-                            .flex()
-                            .items_center()
-                            .font_family(mono)
-                            .text_size(TYPE_HEADER)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(palette.chrome_text.hsla())
-                            .truncate()
-                            .child("SETTINGS"),
-                    ),
+                div().w_full().h_full().flex().items_center().child(
+                    div()
+                        .h(px(24.0))
+                        .px_2p5()
+                        .rounded(control_radius)
+                        .border_1()
+                        .border_color(palette.chrome_border.hsla())
+                        .bg(palette.chrome_elevated.hsla())
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(BrandPlate::new("POSTHAZE").logo_svg(BRAND_LOGO_SVG))
+                        .child(
+                            div()
+                                .font_family(mono)
+                                .text_size(TYPE_MICRO)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(palette.chrome_muted.hsla())
+                                .child("SETTINGS"),
+                        ),
+                ),
             )
     }
 }
