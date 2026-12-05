@@ -158,6 +158,7 @@ pub async fn run_bench(opts: BenchOptions) -> ExitCode {
                     error_503_pct: scenario.error_503_pct,
                     block_head: scenario.block_head,
                     no_range: false,
+                    seed: None,
                 })
                 .await
                 {

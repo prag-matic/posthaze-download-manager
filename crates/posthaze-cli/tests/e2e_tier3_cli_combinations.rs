@@ -59,6 +59,8 @@ fn tier3_serve_fault_injection_503_and_drops_with_download_stats_out() {
         "20",
         "--drop-pct",
         "10",
+        "--seed",
+        "42",
         "--port",
         "0",
     ]);

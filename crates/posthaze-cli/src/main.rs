@@ -97,6 +97,9 @@ enum Commands {
         /// Disable HTTP Range support.
         #[arg(long)]
         no_range: bool,
+        /// Optional deterministic RNG seed for fault injection.
+        #[arg(long)]
+        seed: Option<u64>,
     },
     /// Run a customizable benchmark matrix against an in-process server or external URL.
     Bench {
@@ -223,6 +226,7 @@ async fn main() -> ExitCode {
             error_503_pct,
             block_head,
             no_range,
+            seed,
         } => {
             let size_bytes = match parse_byte_size(&size) {
                 Ok(b) => b,
@@ -240,6 +244,7 @@ async fn main() -> ExitCode {
                 error_503_pct,
                 block_head,
                 no_range,
+                seed,
             })
             .await
             {

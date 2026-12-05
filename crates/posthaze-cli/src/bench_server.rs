@@ -19,6 +19,7 @@ pub struct BenchServerConfig {
     pub error_503_pct: f64,
     pub block_head: bool,
     pub no_range: bool,
+    pub seed: Option<u64>,
 }
 
 pub struct RunningBenchServer {
@@ -68,11 +69,12 @@ pub async fn start_bench_server(config: BenchServerConfig) -> Result<RunningBenc
     }
     let pattern = Arc::new(pat);
     let config = Arc::new(config);
-    let rng_counter = Arc::new(AtomicU64::new(
+    let initial_seed = config.seed.unwrap_or_else(|| {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_or(1, |d| d.as_nanos() as u64),
-    ));
+            .map_or(1, |d| d.as_nanos() as u64)
+    });
+    let rng_counter = Arc::new(AtomicU64::new(initial_seed));
 
     let handle = tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
@@ -223,10 +225,12 @@ fn should_trigger(pct: f64, counter: &AtomicU64) -> bool {
     if pct <= 0.0 {
         return false;
     }
-    let mut x = counter.fetch_add(1, Ordering::Relaxed);
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    let roll = (x % 10_000) as f64 / 100.0;
+    let mut z = counter
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^= z >> 31;
+    let roll = (z % 10_000) as f64 / 100.0;
     roll < pct
 }
