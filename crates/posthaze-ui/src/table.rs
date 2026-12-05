@@ -224,14 +224,21 @@ impl PosthazeApp {
         let input_bg = palette.input_bg.hsla();
         let mono = Theme::global(cx).mono_font_family.clone();
 
+        let surface_selected = palette.surface_selected.hsla();
+        let surface_text = palette.surface_text.hsla();
+        let accent = palette.accent.hsla();
+
         let has_query = !self.search_input.read(cx).value().is_empty();
         let active_cat_label = self
             .category_filter
             .as_deref()
             .and_then(|id| self.queue.categories.iter().find(|c| c.id == id))
-            .map(|c| c.name.clone())
-            .unwrap_or_else(|| "All".to_string());
-        let has_cat_filter = self.category_filter.is_some();
+            .map(|c| c.name.clone());
+        let has_cat_filter = active_cat_label.is_some();
+        let cat_button_label = match active_cat_label {
+            Some(name) => format!("{name} ▾"),
+            None => "All categories ▾".to_string(),
+        };
         let category_options = build_category_filter_options(
             self.queue.all_rows(),
             &self.queue.categories,
@@ -244,7 +251,7 @@ impl PosthazeApp {
             .h(px(34.0))
             .w_full()
             .flex()
-            .items_center()
+            .items_stretch()
             .border_b_1()
             .border_color(surface_border)
             .child(
@@ -295,10 +302,21 @@ impl PosthazeApp {
             })
             .child(
                 GridCellButton::new("table-category-filter")
+                    .h(px(33.0))
                     .icon(IconName::Folder)
-                    .label(format!("Category: {active_cat_label}"))
+                    .label(cat_button_label)
                     .selected(has_cat_filter)
                     .tone(GridTone::Surface)
+                    .rest_bg(if has_cat_filter {
+                        surface_selected
+                    } else {
+                        surface_header_bg
+                    })
+                    .rest_fg(if has_cat_filter {
+                        accent
+                    } else {
+                        surface_text
+                    })
                     .border(CellBorder::Start)
                     .tooltip("Filter table by download category")
                     .dropdown_menu(move |menu, _, _| {
@@ -327,11 +345,12 @@ impl PosthazeApp {
             .when(has_cat_filter, |el| {
                 el.child(
                     GridCellButton::new("category-filter-clear")
+                        .h_full()
                         .icon(IconName::X)
                         .tooltip("Reset category filter")
                         .tone(GridTone::Surface)
+                        .rest_bg(surface_header_bg)
                         .border(CellBorder::Start)
-                        .compact(true)
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.category_filter = None;
                             app.category_filter_dropdown_open = false;
