@@ -6,16 +6,18 @@ When a `vX.Y.Z` tag is pushed, `.github/workflows/release.yml` automatically use
 ## [0.3.0] - 2026-12-06
 
 ### What's New
-- **Chronophoto UI `0.2.0` Design System Migration:**
-  - Extracted `chronophoto-ui` into a standalone crate (`v0.2.0`) and migrated `posthaze-ui` onto its updated component suite, tokens, and Windows 11 Mica coordinator.
-  - Adopted `WindowTitleBar`, `StatusBar`, `ToastStack`, and `CommandPalette` (`Ctrl+K`) in the main window chrome.
-  - Adopted `EmptyState`, `ScrollArea`/`Scrollbar`, and `PopupMenu` context menus in the transfer table, plus `Spinner` and `Accordion` disclosures in Pre-Flight, Integrity, and Inspector views.
-  - Overhauled Settings controls using `chronophoto-ui` `0.2.0` `NumberInput`, `Select`, `Switch`, `Checkbox`, and `GridNavRow` sidebar navigation.
-- **Standalone Add URL Window:** Added a dedicated **Add URL** OS window (`Ctrl+N` / toolbar action) for entering or pasting HTTP/HTTPS URLs or cURL commands.
+- **Standalone `chronophoto-ui` `0.2.0` Design System & Full UI Overhaul:**
+  - Extracted the Chronophotographic Interval Plate design system into the standalone `chronophoto-ui` (`v0.2.0`) crate, removing in-tree UI shims (`grid_cells.rs`, `theme.rs`) and unifying tokens, palettes, motion primitives, and Windows 11 Mica backdrop sync across all windows.
+  - **Main Window Chrome & Command Palette:** Adopted `WindowTitleBar`, `StatusBar` (live queue counts, total throughput, and active worker telemetry), `ToastStack` (in-app transient notifications), and `CommandPalette` (`Ctrl+K` quick actions and transfer commands).
+  - **Transfer Table & Context Menus:** Adopted `EmptyState` (for empty queue and filtered-empty states), `ScrollArea`/`Scrollbar`, `PopupMenu` context menus, and a redesigned inline category filter cell.
+  - **Pre-Flight, Integrity & Inspector:** Added `Spinner` probing/hashing indicators and `Accordion` collapsible disclosures for HTTP headers, transfer segments, and file details.
+  - **Settings Controls Overhaul:** Replaced legacy Settings inputs with `chronophoto-ui` `0.2.0` `NumberInput` (unified `140px` counter widths), `Select`, `Switch`, `Checkbox`, and `GridNavRow` sidebar navigation, with the action footer stacked cleanly below the sidebar and scroll pane.
+- **Standalone Add URL Window:** Added a dedicated **Add URL** OS window (`Ctrl+N` / toolbar action) with URL and cURL command parsing, keyboard shortcuts, and Mica backdrop sync.
+- **Post-Probe Auto-Categorization (`posthaze-engine`):** Downloads started without a pre-flight probe (such as browser handoffs or CLI enqueues) now resolve their category and destination folder from the server's `Content-Disposition` filename and final redirected URL, updating SQLite and creating the target directory automatically.
 
 ### Polish & Fixes
-- **Layout & Seam Alignment:** Collapsed the sidebar `SplitSash` to a single-line seam, stacked the `SettingsWindow` footer below the sidebar and scroll pane, unified `NumberInput` counter widths, and aligned the table category filter cell.
-- **Quieter Chrome:** Toned down the titlebar update chip, command palette trigger, and category filter controls.
+- **Layout, Seams & Quieter Chrome:** Collapsed the sidebar `SplitSash` to a single-line seam, aligned the table category filter cell, and toned down the titlebar update chip and command palette trigger.
+- **Destination Directory & Folder Memory Guards:** Ensured destination directories are created on enqueue (`enqueue_download`, `enqueue_paused_download`, and direct `download`), normalized Windows case-insensitive path comparisons, and prevented default-folder downloads from overwriting per-category `"remember last folder"` memory when auto-categorization is disabled.
 
 ## [0.2.3] - 2026-11-24
 
