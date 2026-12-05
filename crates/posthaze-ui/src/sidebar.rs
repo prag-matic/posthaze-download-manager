@@ -1,18 +1,22 @@
 //! Left filter rail and live telemetry sidebar view for [PosthazeApp].
 
-use chronophoto_ui::components::{
-    CellBorder, GridCellButton, GridKvRow, GridNavRow, GridSectionHeader, GridSelectionBar,
-    GridStatusDot, GridTone, NavRowTone,
-};
+use chronophoto_ui::components::actions::GridCellButton;
+use chronophoto_ui::components::indicators::{GridSelectionBar, GridStatusDot};
+use chronophoto_ui::components::layout::{GridKvRow, GridSectionHeader};
+use chronophoto_ui::components::shared::{CellBorder, GridTone};
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{TYPE_BODY, TYPE_MICRO};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Theme};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::PosthazeApp;
-use crate::view_model::{DownloadRowView, FilterTab, RAIL_SIDEBAR_WIDTH, format_speed};
+use crate::view_model::{
+    DEFAULT_SIDEBAR_WIDTH, DownloadRowView, FilterTab, RAIL_SIDEBAR_WIDTH,
+    SIDEBAR_RAIL_LAYOUT_THRESHOLD, format_speed,
+};
 
 impl PosthazeApp {
     pub(crate) fn render_sidebar(
@@ -23,12 +27,13 @@ impl PosthazeApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let palette = cx.chrono().palette;
-        let chrome_bg = palette.chrome_bg.hsla();
+        let accent = palette.accent.hsla();
         let chrome_elevated = palette.chrome_elevated.hsla();
+        let chrome_hover = palette.chrome_hover.hsla();
         let chrome_border = palette.chrome_border.hsla();
         let chrome_text = palette.chrome_text.hsla();
         let chrome_muted = palette.chrome_muted.hsla();
-        let accent = palette.accent.hsla();
+        let success = palette.success.hsla();
         let mono = Theme::global(cx).mono_font_family.clone();
 
         let tabs = [
@@ -60,16 +65,16 @@ impl PosthazeApp {
         };
         let sidebar_width = self.motion.current_sidebar_width(target_width);
 
-        if self.sidebar_collapsed && (sidebar_width - RAIL_SIDEBAR_WIDTH).abs() <= 1.0 {
+        if (self.sidebar_collapsed && (sidebar_width - RAIL_SIDEBAR_WIDTH).abs() <= 1.0)
+            || sidebar_width < SIDEBAR_RAIL_LAYOUT_THRESHOLD
+        {
             return div()
                 .relative()
-                .w(px(RAIL_SIDEBAR_WIDTH))
-                .h_full()
+                .size_full()
                 .flex()
                 .flex_col()
                 .justify_between()
                 .items_center()
-                .bg(chrome_bg)
                 .child(
                     div()
                         .w_full()
@@ -90,7 +95,7 @@ impl PosthazeApp {
                                 .justify_center()
                                 .cursor_pointer()
                                 .bg(if selected {
-                                    chrome_elevated
+                                    accent.opacity(0.10)
                                 } else {
                                     Hsla::transparent_black()
                                 })
@@ -111,7 +116,10 @@ impl PosthazeApp {
                                         .left_0()
                                         .top_0()
                                         .bottom_0()
-                                        .child(GridSelectionBar::new(selected)),
+                                        .child(
+                                            GridSelectionBar::new(selected)
+                                                .when(selected, |b| b.bg(accent)),
+                                        ),
                                 )
                                 .child(Icon::new(tab_icon).size(px(16.0)).text_color(tab_color))
                         })),
@@ -133,7 +141,7 @@ impl PosthazeApp {
                                 .justify_center()
                                 .child(
                                     GridStatusDot::new(if active_slots > 0 {
-                                        accent
+                                        success
                                     } else {
                                         chrome_border
                                     })
@@ -176,11 +184,16 @@ impl PosthazeApp {
                                         .border(CellBorder::None)
                                         .compact(true)
                                         .on_click(cx.listener(|app, _, _, cx| {
+                                            let from = if app.sidebar_collapsed {
+                                                RAIL_SIDEBAR_WIDTH
+                                            } else {
+                                                app.sidebar_width
+                                            };
+                                            if app.sidebar_width <= SIDEBAR_RAIL_LAYOUT_THRESHOLD {
+                                                app.sidebar_width = DEFAULT_SIDEBAR_WIDTH;
+                                            }
                                             app.sidebar_collapsed = false;
-                                            app.motion.animate_sidebar(
-                                                RAIL_SIDEBAR_WIDTH,
-                                                app.sidebar_width,
-                                            );
+                                            app.motion.animate_sidebar(from, app.sidebar_width);
                                             app.ensure_motion_loop(cx);
                                             cx.notify();
                                         })),
@@ -192,35 +205,83 @@ impl PosthazeApp {
 
         div()
             .relative()
-            .w(px(sidebar_width))
-            .h_full()
+            .size_full()
             .overflow_hidden()
             .flex()
             .flex_col()
             .justify_between()
-            .bg(chrome_bg)
             // Filter Grid
             .child(
                 div()
                     .w_full()
                     .flex()
                     .flex_col()
-                    .child(GridSectionHeader::new("Queue filter").tone(GridTone::Chrome))
                     .children(tabs.into_iter().enumerate().map(|(i, tab)| {
                         let count = counts[i];
                         let selected = self.filter == tab;
-                        GridNavRow::new(
-                            SharedString::from(format!("filter-{}", tab.label())),
-                            filter_tab_icon(tab),
-                            tab.label(),
-                        )
-                        .selected(selected)
-                        .trailing_count(Some(count))
-                        .tone(NavRowTone::Chrome)
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.filter = tab;
-                            cx.notify();
-                        }))
+                        let fg = if selected { accent } else { chrome_muted };
+                        div()
+                            .id(SharedString::from(format!("filter-{}", tab.label())))
+                            .relative()
+                            .w_full()
+                            .h(px(34.0))
+                            .px_3()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .cursor_pointer()
+                            .bg(if selected {
+                                accent.opacity(0.10)
+                            } else {
+                                Hsla::transparent_black()
+                            })
+                            .border_b_1()
+                            .border_color(chrome_border)
+                            .hover(move |s| s.bg(chrome_hover))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.filter = tab;
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .top_0()
+                                    .bottom_0()
+                                    .child(
+                                        GridSelectionBar::new(selected)
+                                            .when(selected, |b| b.bg(accent)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        Icon::new(filter_tab_icon(tab))
+                                            .size(px(14.0))
+                                            .text_color(fg),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(TYPE_BODY)
+                                            .font_weight(if selected {
+                                                FontWeight::SEMIBOLD
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .text_color(fg)
+                                            .child(tab.label()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(if selected { accent } else { chrome_muted })
+                                    .child(count.to_string()),
+                            )
                     })),
             )
             // Global Telemetry Grid & Footer Cells
@@ -274,7 +335,7 @@ impl PosthazeApp {
                                         (0..self.queue.settings.max_concurrent_downloads).map(
                                             |i| {
                                                 div().h(px(6.0)).flex_1().bg(if i < active_slots {
-                                                    accent
+                                                    chrome_text
                                                 } else {
                                                     chrome_border
                                                 })
@@ -310,7 +371,7 @@ impl PosthazeApp {
                                         .label("Settings")
                                         .tooltip("Engine Settings")
                                         .tone(GridTone::Chrome)
-                                        .border(CellBorder::Right)
+                                        .border(CellBorder::End)
                                         .on_click(cx.listener(|app, _, _, cx| {
                                             app.open_settings_window(
                                                 crate::settings_modal::SettingsTab::General,

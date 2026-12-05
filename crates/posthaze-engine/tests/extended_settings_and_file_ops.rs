@@ -226,3 +226,84 @@ async fn categories_auto_route_remember_last_folder_and_apply_server_timestamp()
     let reset = engine.reset_categories().await.unwrap();
     assert!(!reset.iter().any(|c| c.id == "isos"));
 }
+
+#[tokio::test]
+async fn categorization_creates_missing_category_folders_and_routes_after_probe() {
+    let dir = tempdir().unwrap();
+    let default_dir = dir.path().join("Downloads");
+    let custom_cat_dir = dir.path().join("NonExistentCustomVideo");
+    std::fs::create_dir_all(&default_dir).unwrap();
+    assert!(!default_dir.join("Archives").exists());
+    assert!(!custom_cat_dir.exists());
+
+    let engine = DownloadEngine::open(dir.path().join("state.db"))
+        .await
+        .unwrap();
+    engine
+        .update_settings(Settings {
+            default_output_dir: default_dir.clone(),
+            auto_categorize_folders: true,
+            ..Settings::default()
+        })
+        .await
+        .unwrap();
+
+    let mut cats = engine.list_categories().await.unwrap();
+    if let Some(vid) = cats.iter_mut().find(|c| c.id == "video") {
+        vid.output_dir = Some(custom_cat_dir.clone());
+    }
+    engine.save_categories(cats).await.unwrap();
+
+    // 1. Paused download into a non-existent category folder creates it immediately.
+    let paused_req = DownloadRequest::new("https://example.com/movie.mp4", &default_dir);
+    let paused_id = engine.enqueue_paused(paused_req).await.unwrap();
+    assert!(custom_cat_dir.is_dir());
+    let paused_rec = engine
+        .list_downloads()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == paused_id)
+        .unwrap();
+    assert_eq!(paused_rec.category_id.as_deref(), Some("video"));
+    assert_eq!(paused_rec.output_dir.as_deref(), Some(custom_cat_dir.as_path()));
+
+    // 2. Download whose filename comes from Content-Disposition is categorized post-probe
+    //    and creates `<default_dir>/Archives` even if it did not exist beforehand.
+    let payload = Arc::new(b"zip-payload".to_vec());
+    let srv_payload = Arc::clone(&payload);
+    let base_url = common::spawn_mock_server(move |method, _path, _range| MockResponse {
+        status: "200 OK",
+        headers: vec![
+            ("Content-Length".to_string(), srv_payload.len().to_string()),
+            ("Accept-Ranges".to_string(), "none".to_string()),
+            (
+                "Content-Disposition".to_string(),
+                "attachment; filename=\"bundle.zip\"".to_string(),
+            ),
+        ],
+        body: if method == "HEAD" {
+            Vec::new()
+        } else {
+            srv_payload.as_ref().clone()
+        },
+    })
+    .await;
+
+    let req = DownloadRequest::new(format!("{base_url}/get?id=123"), &default_dir);
+    let mut handle = engine.start(req).await.unwrap();
+    let out = handle.wait().await.unwrap();
+    let expected_archives_dir = default_dir.join("Archives");
+    assert!(expected_archives_dir.is_dir());
+    assert_eq!(out.final_path, expected_archives_dir.join("bundle.zip"));
+
+    let rec = engine
+        .list_downloads()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == *handle.id())
+        .unwrap();
+    assert_eq!(rec.category_id.as_deref(), Some("archives"));
+    assert_eq!(rec.output_dir.as_deref(), Some(expected_archives_dir.as_path()));
+}

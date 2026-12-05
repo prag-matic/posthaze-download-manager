@@ -308,7 +308,40 @@ async fn execute_download(
 
     let (final_path, part_path, max_workers, sync_on_complete, headers, initial_cp_map, initial_bytes, resume_segments) =
         match mode {
-            TransferMode::Fresh(request) => {
+            TransferMode::Fresh(mut request) => {
+                if request.preflight_probe.is_none()
+                    && request.output_path.is_none()
+                    && request
+                        .category_id
+                        .as_deref()
+                        .is_none_or(|cid| cid == crate::GENERAL_CATEGORY_ID)
+                    && let Some(store_ref) = &store
+                    && let Ok(settings) = store_ref.get_settings().await
+                    && settings.auto_categorize_folders
+                    && crate::paths_match(&request.output_dir, &settings.default_output_dir)
+                    && let Ok(categories) = store_ref.list_categories().await
+                    && let Some(cat) = crate::resolve_category(
+                        &categories,
+                        &probe.suggested_filename,
+                        Some(&probe.final_url),
+                        settings.category_url_rule_precedence,
+                    )
+                    && cat.id != crate::GENERAL_CATEGORY_ID
+                {
+                    let new_dir = crate::effective_category_dir(cat, &settings.default_output_dir);
+                    if !new_dir.as_os_str().is_empty() {
+                        if let Err(err) = tokio::fs::create_dir_all(&new_dir).await {
+                            return Err(fail_download(&store, &sink, &id, 0, None, err.into()).await);
+                        }
+                        let _ = store_ref.record_folder_history(&new_dir).await;
+                    }
+                    request.output_dir = new_dir;
+                    request.category_id = Some(cat.id.clone());
+                    let _ = store_ref
+                        .update_download_category_and_dir(&id, &cat.id, &request.output_dir)
+                        .await;
+                    let _ = sink.event_tx.send(EngineEvent::QueueUpdated);
+                }
                 let reserved = if let Some(store) = &store {
                     store
                         .list_reserved_output_paths(Some(&id))

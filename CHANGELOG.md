@@ -3,6 +3,20 @@
 All notable changes to Posthaze Download Manager are documented in this file.
 When a `vX.Y.Z` tag is pushed, `.github/workflows/release.yml` automatically uses the matching `## [X.Y.Z]` section below as the GitHub Release notes (falling back to GitHub's auto-generated notes if no section is present).
 
+## [0.3.0] - 2026-12-06
+
+### What's New
+- **Chronophoto UI `0.2.0` Design System Migration:**
+  - Extracted `chronophoto-ui` into a standalone crate (`v0.2.0`) and migrated `posthaze-ui` onto its updated component suite, tokens, and Windows 11 Mica coordinator.
+  - Adopted `WindowTitleBar`, `StatusBar`, `ToastStack`, and `CommandPalette` (`Ctrl+K`) in the main window chrome.
+  - Adopted `EmptyState`, `ScrollArea`/`Scrollbar`, and `PopupMenu` context menus in the transfer table, plus `Spinner` and `Accordion` disclosures in Pre-Flight, Integrity, and Inspector views.
+  - Overhauled Settings controls using `chronophoto-ui` `0.2.0` `NumberInput`, `Select`, `Switch`, `Checkbox`, and `GridNavRow` sidebar navigation.
+- **Standalone Add URL Window:** Added a dedicated **Add URL** OS window (`Ctrl+N` / toolbar action) for entering or pasting HTTP/HTTPS URLs or cURL commands.
+
+### Polish & Fixes
+- **Layout & Seam Alignment:** Collapsed the sidebar `SplitSash` to a single-line seam, stacked the `SettingsWindow` footer below the sidebar and scroll pane, unified `NumberInput` counter widths, and aligned the table category filter cell.
+- **Quieter Chrome:** Toned down the titlebar update chip, command palette trigger, and category filter controls.
+
 ## [0.2.3] - 2026-11-24
 
 ### What's New

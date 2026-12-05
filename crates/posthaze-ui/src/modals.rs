@@ -3,11 +3,19 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chronophoto_ui::components::{
-    BadgeTone, CellBorder, GridBadge, GridCellButton, GridCheckOptionRow, GridCompactInputRow,
-    GridInputBox, GridKvRow, GridModalFooter, GridProgressTrack, GridStatusDot, GridTone,
-    ModalBackdrop, ModalPlate,
+use chronophoto_ui::components::actions::GridCellButton;
+use chronophoto_ui::components::feedback::Spinner;
+use chronophoto_ui::components::forms::{GridCompactInputRow, GridInputBox};
+use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack, GridStatusDot};
+use chronophoto_ui::components::layout::{
+    GridKvRow, PaneBay, PaneBayTone, PanePlate, PanePlateTone,
 };
+use chronophoto_ui::components::navigation::{
+    Accordion, AccordionItem, AccordionMode, GridCheckOptionRow,
+};
+use chronophoto_ui::components::overlays::{GridModalFooter, ModalBackdrop, ModalPlate};
+use chronophoto_ui::components::shared::{BadgeTone, CellBorder, ControlSized as _, GridTone};
+use chronophoto_ui::palette::ThemeBackdrop;
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{
     RADIUS_BADGE, RADIUS_CONTROL, TYPE_BODY, TYPE_HEADING, TYPE_MICRO,
@@ -128,6 +136,7 @@ pub(crate) enum PreflightModalState {
         category_dropdown_open: bool,
         duplicate_match: Option<Box<DuplicateMatch>>,
         recent_folders: Vec<PathBuf>,
+        headers_expanded: bool,
     },
 }
 
@@ -155,54 +164,79 @@ pub(crate) enum FileOpModalState {
     },
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn render_preflight_card<F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12>(
+pub(crate) fn preflight_options_height(headers_expanded: bool) -> f32 {
+    if headers_expanded { 316.0 } else { 204.0 }
+}
+
+pub(crate) fn preflight_headers_disclosure_title(header_count: usize) -> String {
+    if header_count == 0 {
+        "REQUEST HEADERS".to_string()
+    } else {
+        format!("REQUEST HEADERS ({header_count})")
+    }
+}
+
+type UiCallback = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+type UiCallbackArg<T> = std::rc::Rc<dyn Fn(T, &mut Window, &mut App)>;
+type UiRetryCallback = std::rc::Rc<dyn Fn(String, Vec<(String, String)>, &mut Window, &mut App)>;
+
+/// Callback bundle for [`render_preflight_card`].
+pub(crate) struct PreflightCallbacks {
+    pub on_close: UiCallback,
+    pub on_retry: UiRetryCallback,
+    pub on_worker_delta: UiCallbackArg<isize>,
+    pub on_confirm: UiCallbackArg<bool>,
+    pub on_edit_url: UiCallbackArg<String>,
+    pub on_browse_dir: UiCallback,
+    pub on_toggle_ext_lock: UiCallback,
+    pub on_toggle_dir_dropdown: UiCallback,
+    pub on_pick_recent_dir: UiCallbackArg<PathBuf>,
+    pub on_open_duplicate: UiCallbackArg<DuplicateBannerAction>,
+    pub on_toggle_category_dropdown: UiCallback,
+    pub on_pick_category: UiCallbackArg<String>,
+    pub on_headers_expand_change: UiCallbackArg<bool>,
+}
+
+pub(crate) fn render_preflight_card(
     state: &PreflightModalState,
     cx: &App,
     show_add_paused: bool,
     auto_categorize_enabled: bool,
-    on_close: F1,
-    on_retry: F2,
-    on_worker_delta: F3,
-    on_confirm: F4,
-    on_edit_url: F5,
-    on_browse_dir: F6,
-    on_toggle_ext_lock: F7,
-    on_toggle_dir_dropdown: F8,
-    on_pick_recent_dir: F9,
-    on_open_duplicate: F10,
-    on_toggle_category_dropdown: F11,
-    on_pick_category: F12,
-) -> AnyElement
-where
-    F1: Fn(&mut Window, &mut App) + Clone + 'static,
-    F2: Fn(String, Vec<(String, String)>, &mut Window, &mut App) + 'static,
-    F3: Fn(isize, &mut Window, &mut App) + Clone + 'static,
-    F4: Fn(bool, &mut Window, &mut App) + Clone + 'static,
-    F5: Fn(String, &mut Window, &mut App) + 'static,
-    F6: Fn(&mut Window, &mut App) + Clone + 'static,
-    F7: Fn(&mut Window, &mut App) + 'static,
-    F8: Fn(&mut Window, &mut App) + 'static,
-    F9: Fn(PathBuf, &mut Window, &mut App) + Clone + 'static,
-    F10: Fn(DuplicateBannerAction, &mut Window, &mut App) + Clone + 'static,
-    F11: Fn(&mut Window, &mut App) + 'static,
-    F12: Fn(String, &mut Window, &mut App) + Clone + 'static,
-{
+    callbacks: PreflightCallbacks,
+) -> AnyElement {
+    let PreflightCallbacks {
+        on_close,
+        on_retry,
+        on_worker_delta,
+        on_confirm,
+        on_edit_url,
+        on_browse_dir,
+        on_toggle_ext_lock,
+        on_toggle_dir_dropdown,
+        on_pick_recent_dir,
+        on_open_duplicate,
+        on_toggle_category_dropdown,
+        on_pick_category,
+        on_headers_expand_change,
+    } = callbacks;
     let palette = cx.chrono().palette;
     let chrome_bg = palette.chrome_bg.hsla();
     let chrome_elevated = palette.chrome_elevated.hsla();
     let chrome_border = palette.chrome_border.hsla();
     let chrome_text = palette.chrome_text.hsla();
     let chrome_muted = palette.chrome_muted.hsla();
-    let surface_bg = palette.surface_bg.hsla();
     let surface_hover = palette.surface_hover.hsla();
     let input_bg = palette.input_bg.hsla();
     let track_bg = palette.track_bg.hsla();
-    let accent = palette.accent.hsla();
     let info_color = palette.info.hsla();
     let success = palette.success.hsla();
     let danger = palette.danger.hsla();
     let mono = Theme::global(cx).mono_font_family.clone();
+    let plate_tone = if palette.backdrop == ThemeBackdrop::Mica {
+        PanePlateTone::ChromeElevated
+    } else {
+        PanePlateTone::Surface
+    };
 
     match state {
         PreflightModalState::Probing { url, headers } => div()
@@ -212,35 +246,50 @@ where
             .flex()
             .flex_col()
             .child(
-                div()
-                    .w_full()
-                    .h(px(3.0))
-                    .bg(track_bg)
+                PaneBay::new("preflight-probing-bay")
+                    .axis(Axis::Vertical)
+                    .tone(PaneBayTone::Chrome)
+                    .gutter(px(0.0))
+                    .px(px(8.0))
+                    .pt(px(0.0))
+                    .pb(px(8.0))
+                    .flex_1()
                     .overflow_hidden()
                     .child(
-                        div()
-                            .w(px(120.0))
-                            .h_full()
-                            .bg(accent)
-                            .with_animation(
-                                "preflight-shutter-sweep",
-                                Animation::new(Duration::from_millis(1050))
-                                    .repeat()
-                                    .with_easing(ease_in_out),
-                                |el, delta| el.ml(px(-40.0 + delta * 460.0)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .p_3()
-                    .bg(surface_bg)
-                    .flex()
-                    .flex_col()
-                    .gap_2()
+                        PanePlate::new("preflight-probing-plate")
+                            .tone(plate_tone)
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(3.0))
+                                    .bg(track_bg)
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .w(px(120.0))
+                                            .h_full()
+                                            .bg(info_color)
+                                            .with_animation(
+                                                "preflight-shutter-sweep",
+                                                Animation::new(Duration::from_millis(1050))
+                                                    .repeat()
+                                                    .with_easing(ease_in_out),
+                                                |el, delta| el.ml(px(-40.0 + delta * 460.0)),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .p_3()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
                     .child(
                         div()
                             .flex()
@@ -260,27 +309,15 @@ where
                                     .items_center()
                                     .gap_1p5()
                                     .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .child(
-                                                Icon::new(IconName::LoaderCircle)
-                                                    .size(px(14.0))
-                                                    .text_color(accent),
-                                            )
-                                            .with_animation(
-                                                "preflight-probing-pulse",
-                                                Animation::new(Duration::from_millis(900))
-                                                    .repeat()
-                                                    .with_easing(pulsating_between(0.45, 1.0)),
-                                                |el, delta| el.opacity(delta),
-                                            ),
+                                        Spinner::new("preflight-probing-spinner")
+                                            .sm()
+                                            .accessibility_label("Probing target URL"),
                                     )
                                     .child(
                                         div()
                                             .font_family(mono.clone())
                                             .text_size(TYPE_MICRO)
-                                            .text_color(accent)
+                                            .text_color(info_color)
                                             .child("HEAD / RANGE"),
                                     ),
                             ),
@@ -303,6 +340,8 @@ where
                                 .child(format!("Sending {} custom header(s)", headers.len())),
                         )
                     }),
+                            ),
+                    ),
             )
             .child(
                 div().bg(chrome_bg).child(
@@ -313,7 +352,7 @@ where
                                 .icon(IconName::X)
                                 .label("Cancel")
                                 .tone(GridTone::Chrome)
-                                .border(CellBorder::Left)
+                                .border(CellBorder::Start)
                                 .on_click(move |_, window, cx| on_close(window, cx)),
                         ),
                 ),
@@ -331,20 +370,26 @@ where
                 .w_full()
                 .flex_1()
                 .min_h_0()
-                .border_t_2()
-                .border_color(danger)
                 .flex()
                 .flex_col()
                 .child(
-                    div()
-                        .w_full()
+                    PaneBay::new("preflight-error-bay")
+                        .axis(Axis::Vertical)
+                        .tone(PaneBayTone::Chrome)
+                        .gutter(px(0.0))
+                        .px(px(8.0))
+                        .pt(px(0.0))
+                        .pb(px(8.0))
                         .flex_1()
-                        .min_h_0()
-                        .p_3()
-                        .bg(surface_bg)
-                        .flex()
-                        .flex_col()
-                        .gap_2()
+                        .overflow_hidden()
+                        .child(
+                            PanePlate::new("preflight-error-plate")
+                                .tone(plate_tone)
+                                .border_color(danger)
+                                .flex_1()
+                                .min_h_0()
+                                .p_3()
+                                .gap_2()
                         .child(
                             div()
                                 .flex()
@@ -395,6 +440,7 @@ where
                                     .child(tip),
                             )
                         }),
+                        ),
                 )
                 .child(
                     div().bg(chrome_bg).child(
@@ -405,7 +451,7 @@ where
                                     .icon(IconName::Clipboard)
                                     .label("Edit URL")
                                     .tone(GridTone::Chrome)
-                                    .border(CellBorder::Left)
+                                    .border(CellBorder::Start)
                                     .on_click(move |_, window, cx| {
                                         on_edit_url(url_edit.clone(), window, cx);
                                     }),
@@ -415,15 +461,15 @@ where
                                     .icon(IconName::X)
                                     .label("CLOSE")
                                     .tone(GridTone::Chrome)
-                                    .border(CellBorder::Left)
+                                    .border(CellBorder::Start)
                                     .on_click(move |_, window, cx| on_close(window, cx)),
                             )
                             .child(
                                 GridCellButton::new("probe-retry")
                                     .icon(IconName::RefreshCw)
-                                    .label("RETRY")
-                                    .tone(GridTone::Primary)
-                                    .border(CellBorder::Left)
+                                    .label("Retry")
+                                    .tone(GridTone::Chrome)
+                                    .border(CellBorder::Start)
                                     .on_click(move |_, window, cx| {
                                         on_retry(
                                             url_retry.clone(),
@@ -456,6 +502,7 @@ where
             category_dropdown_open,
             duplicate_match,
             recent_folders,
+            headers_expanded,
         } => {
             let current_dir_text = dir_input.read(cx).value();
             let active_category = categories
@@ -517,15 +564,22 @@ where
                 .flex()
                 .flex_col()
                 .child(
-                    div()
-                        .w_full()
+                    PaneBay::new("preflight-resolved-bay")
+                        .axis(Axis::Vertical)
+                        .tone(PaneBayTone::Chrome)
+                        .gutter(px(0.0))
+                        .px(px(8.0))
+                        .pt(px(0.0))
+                        .pb(px(8.0))
                         .flex_1()
-                        .min_h_0()
-                        .px_4()
-                        .py_3()
-                        .bg(surface_bg)
-                        .flex()
-                        .flex_col()
+                        .overflow_hidden()
+                        .child(
+                            PanePlate::new("preflight-resolved-plate")
+                                .tone(plate_tone)
+                                .flex_1()
+                                .min_h_0()
+                                .px_4()
+                                .py_3()
                 .when(*active_tab == PreflightTab::General, |el| {
                     el.child(
                         div()
@@ -590,7 +644,7 @@ where
                                         .cursor_pointer()
                                         .when(ext_is_locked && ext_has_value, |el| {
                                             el.bg(chrome_elevated)
-                                                .text_color(accent)
+                                                .text_color(chrome_text)
                                                 .hover(move |s| s.bg(surface_hover))
                                         })
                                         .when(!(ext_is_locked && ext_has_value), |el| {
@@ -674,7 +728,7 @@ where
                                                             .when(is_auto_matched, |el| {
                                                                 el.child(
                                                                     GridBadge::new("AUTO")
-                                                                        .tone(BadgeTone::Accent),
+                                                                        .tone(BadgeTone::Neutral),
                                                                 )
                                                             }),
                                                     )
@@ -690,12 +744,13 @@ where
                                             ),
                                     )
                                     .when(*category_dropdown_open, |el| {
+                                        let pick_cat = on_pick_category.clone();
                                         el.child(render_category_dropdown_panel(
                                             categories,
                                             selected_category_id,
                                             default_dir.as_path(),
                                             cx,
-                                            on_pick_category.clone(),
+                                            move |cat_id, window, cx| pick_cat(cat_id, window, cx),
                                         ))
                                     }),
                             )
@@ -721,7 +776,7 @@ where
                                                         })
                                                         .tooltip("Choose default or recent save folder")
                                                         .tone(GridTone::Chrome)
-                                                        .border(CellBorder::Left)
+                                                        .border(CellBorder::Start)
                                                         .compact(true)
                                                         .on_click(move |_, window, cx| {
                                                             on_toggle_dir_dropdown(window, cx)
@@ -732,7 +787,7 @@ where
                                                         .icon(IconName::FolderOpen)
                                                         .tooltip("Choose another save folder")
                                                         .tone(GridTone::Chrome)
-                                                        .border(CellBorder::Left)
+                                                        .border(CellBorder::Start)
                                                         .compact(true)
                                                         .on_click(move |_, window, cx| {
                                                             on_browse_dir(window, cx)
@@ -742,13 +797,14 @@ where
                                         ),
                                     ))
                                     .when(*dir_dropdown_open, |el| {
+                                        let pick_dir = on_pick_recent_dir.clone();
                                         el.child(render_folder_dropdown_panel(
                                             "pf-dir-menu",
                                             default_dir.as_path(),
                                             recent_folders,
                                             &current_dir_text,
                                             cx,
-                                            on_pick_recent_dir.clone(),
+                                            move |dir, window, cx| pick_dir(dir, window, cx),
                                         ))
                                     }),
                             ),
@@ -791,7 +847,7 @@ where
                         } else if is_completed_present {
                             success
                         } else {
-                            accent
+                            info_color
                         };
                         let on_dup_primary = on_open_duplicate.clone();
                         let on_dup_secondary = on_open_duplicate.clone();
@@ -891,7 +947,7 @@ where
                                         .text_color(chrome_text)
                                         .cursor_pointer()
                                         .hover(move |s| {
-                                            s.bg(surface_hover).border_color(accent)
+                                            s.bg(surface_hover).border_color(chrome_text)
                                         })
                                         .on_click(move |_, window, cx| {
                                             on_dup_primary(primary_action.clone(), window, cx);
@@ -932,11 +988,7 @@ where
                                             )
                                             .child(
                                                 div()
-                                                    .text_color(if info.supports_ranges {
-                                                        accent
-                                                    } else {
-                                                        chrome_muted
-                                                    })
+                                                    .text_color(chrome_muted)
                                                     .child(segment_meta),
                                             ),
                                     )
@@ -954,7 +1006,7 @@ where
                                                         .icon(IconName::Minus)
                                                         .tooltip("Decrease workers")
                                                         .tone(GridTone::Chrome)
-                                                        .border(CellBorder::Right)
+                                                        .border(CellBorder::End)
                                                         .compact(true)
                                                         .on_click(move |_, window, cx| {
                                                             dec(-1, window, cx)
@@ -976,7 +1028,7 @@ where
                                                         .icon(IconName::Plus)
                                                         .tooltip("Increase workers")
                                                         .tone(GridTone::Chrome)
-                                                        .border(CellBorder::Left)
+                                                        .border(CellBorder::Start)
                                                         .compact(true)
                                                         .on_click(move |_, window, cx| {
                                                             on_worker_delta(1, window, cx)
@@ -988,16 +1040,14 @@ where
                             .child(
                                 div()
                                     .child(
-                                        GridProgressTrack::new()
+                                        GridProgressTrack::new("probe-segments-track")
                                             .height(px(8.0))
                                             .border_color(chrome_border)
                                             .children((0..segment_count).map(|idx| {
                                                 let fill = if !info.supports_ranges {
                                                     chrome_muted.opacity(0.45)
-                                                } else if idx == 0 {
-                                                    accent
                                                 } else {
-                                                    info_color.opacity(0.85)
+                                                    palette.accent.hsla().opacity(0.85)
                                                 };
                                                 div()
                                                     .flex_1()
@@ -1017,74 +1067,99 @@ where
                             ),
                     )
                     .child(
-                        div()
-                            .pt_1p5()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
+                        Accordion::new("preflight-headers-accordion")
+                            .mode(AccordionMode::Single)
+                            .heading_level(4)
+                            .expanded(if *headers_expanded {
+                                vec!["headers"]
+                            } else {
+                                Vec::new()
+                            })
+                            .on_expand_change(move |keys, window, cx| {
+                                on_headers_expand_change(!keys.is_empty(), window, cx);
+                            })
+                            .item(AccordionItem::new(
+                                "headers",
+                                preflight_headers_disclosure_title(headers.len()),
                                 div()
-                                    .font_family(mono)
-                                    .text_size(TYPE_MICRO)
-                                    .text_color(chrome_muted)
-                                    .child("REQUEST HEADERS"),
-                            )
-                            .when_some(header_summary, |el, summary| {
-                                el.child(
-                                    div()
-                                        .id("preflight-headers-badge")
-                                        .tooltip(move |window, cx| {
-                                            gpui_kit::component::tooltip::Tooltip::new(
-                                                summary.clone(),
-                                            )
-                                            .build(window, cx)
-                                        })
-                                        .child(GridBadge::new("cURL").tone(BadgeTone::Accent)),
-                                )
-                            }),
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .when_some(header_summary, |el, summary| {
+                                        el.child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    div()
+                                                        .font_family(mono)
+                                                        .text_size(TYPE_MICRO)
+                                                        .text_color(chrome_muted)
+                                                        .child("Captured / custom headers active"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("preflight-headers-badge")
+                                                        .tooltip(move |window, cx| {
+                                                            gpui_kit::component::tooltip::Tooltip::new(
+                                                                summary.clone(),
+                                                            )
+                                                            .build(window, cx)
+                                                        })
+                                                        .child(
+                                                            GridBadge::new("cURL")
+                                                                .tone(BadgeTone::Neutral),
+                                                        ),
+                                                ),
+                                        )
+                                    })
+                                    .child(compact_input_row("COOKIE", cookie_input))
+                                    .child(compact_input_row("REFERER", referer_input))
+                                    .child(compact_input_row("AGENT", user_agent_input)),
+                            )),
                     )
-                    .child(compact_input_row("COOKIE", cookie_input))
-                    .child(compact_input_row("REFERER", referer_input))
-                    .child(compact_input_row("AGENT", user_agent_input))
                 }),
-                )
-                .child(div().w_full().h(px(1.0)).bg(chrome_border))
-                .child(
-                    div()
-                        .h(px(34.0))
-                        .w_full()
-                        .bg(chrome_bg)
-                        .flex()
-                        .justify_end()
-                        .child(
-                            GridCellButton::new("pf-cancel")
-                                .icon(IconName::X)
-                                .label("Cancel")
-                                .tone(GridTone::Chrome)
-                                .border(CellBorder::Left)
-                                .on_click(move |_, window, cx| on_close(window, cx)),
-                        )
-                        .when(show_add_paused, |el| {
-                            el.child(
-                                GridCellButton::new("pf-queue")
-                                    .icon(IconName::Clock)
-                                    .label("ADD PAUSED")
-                                    .tooltip(
-                                        "Save to list in Paused state without starting transfer",
-                                    )
-                                    .tone(GridTone::Chrome)
-                                    .border(CellBorder::Left)
-                                    .on_click(move |_, window, cx| confirm_queue(false, window, cx)),
-                            )
-                        })
-                        .child(
-                            GridCellButton::new("pf-now")
-                                .icon(IconName::Download)
-                                .label("DOWNLOAD NOW")
-                                .tone(GridTone::Primary)
-                                .border(CellBorder::Left)
-                                .on_click(move |_, window, cx| confirm_now(true, window, cx)),
                         ),
+                )
+                .child(
+                    div().bg(chrome_bg).child(
+                        GridModalFooter::new()
+                            .tone(GridTone::Chrome)
+                            .child(
+                                GridCellButton::new("pf-cancel")
+                                    .icon(IconName::X)
+                                    .label("Cancel")
+                                    .tone(GridTone::Chrome)
+                                    .border(CellBorder::Start)
+                                    .on_click(move |_, window, cx| on_close(window, cx)),
+                            )
+                            .when(show_add_paused, |el| {
+                                el.child(
+                                    GridCellButton::new("pf-queue")
+                                        .icon(IconName::Clock)
+                                        .label("Add Paused")
+                                        .tooltip(
+                                            "Save to list in Paused state without starting transfer",
+                                        )
+                                        .tone(GridTone::Chrome)
+                                        .border(CellBorder::Start)
+                                        .on_click(move |_, window, cx| {
+                                            confirm_queue(false, window, cx)
+                                        }),
+                                )
+                            })
+                            .child(
+                                GridCellButton::new("pf-now")
+                                    .icon(IconName::Download)
+                                    .label("Download Now")
+                                    .tone(GridTone::Chrome)
+                                    .rest_fg(chrome_text)
+                                    .border(CellBorder::Start)
+                                    .on_click(move |_, window, cx| confirm_now(true, window, cx)),
+                            ),
+                    ),
                 )
         }
     }
@@ -1153,7 +1228,7 @@ where
                         .icon(IconName::X)
                         .label("CANCEL")
                         .tone(GridTone::Chrome)
-                        .border(CellBorder::Left)
+                        .border(CellBorder::Start)
                         .on_click(move |_, window, cx| on_cancel(window, cx)),
                 )
                 .child(
@@ -1161,7 +1236,7 @@ where
                         .icon(IconName::FolderOpen)
                         .label("Move File")
                         .tone(GridTone::Primary)
-                        .border(CellBorder::Left)
+                        .border(CellBorder::Start)
                         .on_click(move |_, window, cx| on_confirm(window, cx)),
                 );
             ModalPlate::new(px(520.0))
@@ -1204,7 +1279,7 @@ where
                                             })
                                             .tooltip("Choose default or recent save folder")
                                             .tone(GridTone::Chrome)
-                                            .border(CellBorder::Left)
+                                            .border(CellBorder::Start)
                                             .compact(true)
                                             .on_click(move |_, window, cx| {
                                                 on_toggle_move_dropdown(window, cx)
@@ -1215,7 +1290,7 @@ where
                                             .icon(IconName::FolderOpen)
                                             .tooltip("Choose another save folder")
                                             .tone(GridTone::Chrome)
-                                            .border(CellBorder::Left)
+                                            .border(CellBorder::Start)
                                             .compact(true)
                                             .on_click(move |_, window, cx| {
                                                 on_browse_move_dir(window, cx)
@@ -1306,7 +1381,7 @@ where
                             .icon(IconName::Copy)
                             .label("COPY")
                             .tone(GridTone::Chrome)
-                            .border(CellBorder::Left)
+                            .border(CellBorder::Start)
                             .on_click(move |_, window, cx| {
                                 on_copy(label, value_for_copy.clone(), window, cx);
                             }),
@@ -1318,7 +1393,7 @@ where
                     .icon(IconName::Check)
                     .label("CLOSE")
                     .tone(GridTone::Primary)
-                    .border(CellBorder::Left)
+                    .border(CellBorder::Start)
                     .on_click(move |_, window, cx| on_cancel(window, cx)),
             );
             ModalPlate::new(px(580.0))
@@ -1351,20 +1426,29 @@ where
                         .truncate()
                         .child(filename.clone()),
                 )
-                .child(compact_input_row_with_action(
-                    "EXPECT",
-                    expected_input,
-                    Some(
-                        GridCellButton::new("hash-paste-expected")
-                            .icon(IconName::Clipboard)
-                            .label("PASTE")
-                            .tooltip("Paste expected SHA-256 / SHA-512 / MD5 / CRC32 / BLAKE3 hash")
-                            .tone(GridTone::Chrome)
-                            .border(CellBorder::Left)
-                            .on_click(move |_, window, cx| on_paste_expected(window, cx))
-                            .into_any_element(),
-                    ),
-                ))
+                .child(
+                    Accordion::new("integrity-expected-accordion")
+                        .mode(AccordionMode::Single)
+                        .heading_level(4)
+                        .item(AccordionItem::new(
+                            "expected-digest",
+                            "EXPECTED CHECKSUM",
+                            compact_input_row_with_action(
+                                "EXPECT",
+                                expected_input,
+                                Some(
+                                    GridCellButton::new("hash-paste-expected")
+                                        .icon(IconName::Clipboard)
+                                        .label("PASTE")
+                                        .tooltip("Paste expected SHA-256 / SHA-512 / MD5 / CRC32 / BLAKE3 hash")
+                                        .tone(GridTone::Chrome)
+                                        .border(CellBorder::Start)
+                                        .on_click(move |_, window, cx| on_paste_expected(window, cx))
+                                        .into_any_element(),
+                                ),
+                            ),
+                        )),
+                )
                 .when_some(error.clone(), |el, err| {
                     el.child(
                         div()
@@ -1394,10 +1478,21 @@ where
                             .border_1()
                             .border_color(chrome_border)
                             .rounded(RADIUS_CONTROL)
-                            .font_family(mono)
-                            .text_size(TYPE_MICRO)
-                            .text_color(accent)
-                            .child("Computing SHA-256, BLAKE3, SHA-512, MD5, and CRC32 digests..."),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Spinner::new("integrity-hashing-spinner")
+                                    .sm()
+                                    .accessibility_label("Computing file checksums"),
+                            )
+                            .child(
+                                div()
+                                    .font_family(mono)
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(accent)
+                                    .child("Computing SHA-256, BLAKE3, SHA-512, MD5, and CRC32 digests..."),
+                            ),
                     )
                 })
                 .footer(footer)
@@ -1405,7 +1500,7 @@ where
     };
 
     let _ = chrome_elevated;
-    ModalBackdrop::new(card)
+    ModalBackdrop::new("preflight-modal-backdrop", card)
         .on_close(move |window, cx| on_backdrop_close(window, cx))
         .into_any_element()
 }
@@ -1602,7 +1697,7 @@ where
                 .icon(IconName::X)
                 .label("CANCEL")
                 .tone(GridTone::Chrome)
-                .border(CellBorder::Left)
+                .border(CellBorder::Start)
                 .on_click(move |_, window, cx| on_cancel(window, cx)),
         )
         .when(is_duplicate_ongoing, |footer| {
@@ -1612,7 +1707,7 @@ where
                     .label("SEPARATE COPY")
                     .tooltip("Download a separate copy under an auto-renamed filename")
                     .tone(GridTone::Chrome)
-                    .border(CellBorder::Left)
+                    .border(CellBorder::Start)
                     .on_click(move |_, window, cx| on_alt_confirm(window, cx)),
             )
         })
@@ -1625,7 +1720,7 @@ where
                 })
                 .label(confirm_label)
                 .tone(confirm_tone)
-                .border(CellBorder::Left)
+                .border(CellBorder::Start)
                 .on_click(move |_, window, cx| on_confirm(window, cx)),
         );
 
@@ -1742,7 +1837,7 @@ where
         })
         .footer(footer);
 
-    ModalBackdrop::new(card)
+    ModalBackdrop::new("confirm-modal-backdrop", card)
         .on_close(move |window, cx| on_backdrop_close(window, cx))
         .into_any_element()
 }
@@ -1777,7 +1872,7 @@ where
                 .icon(IconName::X)
                 .label("CANCEL")
                 .tone(GridTone::Chrome)
-                .border(CellBorder::Left)
+                .border(CellBorder::Start)
                 .on_click(move |_, window, cx| on_cancel(window, cx)),
         )
         .child(
@@ -1785,7 +1880,7 @@ where
                 .icon(confirm_icon)
                 .label(confirm_label)
                 .tone(GridTone::Primary)
-                .border(CellBorder::Left)
+                .border(CellBorder::Start)
                 .on_click(move |_, window, cx| on_confirm(window, cx)),
         );
     ModalPlate::new(width)
@@ -2138,19 +2233,38 @@ pub(crate) fn labeled_input(
     cx: &App,
 ) -> impl IntoElement {
     let palette = cx.chrono().palette;
-    div().border_t_1().border_color(palette.chrome_border.hsla()).child(
-        GridKvRow::new(label, GridInputBox::new(state))
-            .label_width(160.0)
-            .tone(GridTone::Chrome)
-            .value_bg(palette.input_bg.hsla()),
-    )
+    GridKvRow::new(label, GridInputBox::new(state).framed(false))
+        .label_width(160.0)
+        .tone(GridTone::Chrome)
+        .value_bg(palette.input_bg.hsla())
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
-    use super::{folder_paths_equal, format_folder_entry_label, split_filename_extension};
+    use super::{
+        folder_paths_equal, format_folder_entry_label, preflight_headers_disclosure_title,
+        preflight_options_height, split_filename_extension,
+    };
+
+    #[test]
+    fn preflight_options_height_expands_for_headers_disclosure() {
+        let collapsed = preflight_options_height(false);
+        let expanded = preflight_options_height(true);
+        assert!(expanded > collapsed);
+        assert_eq!(collapsed, 204.0);
+        assert_eq!(expanded, 316.0);
+    }
+
+    #[test]
+    fn preflight_headers_disclosure_title_reflects_header_count() {
+        assert_eq!(preflight_headers_disclosure_title(0), "REQUEST HEADERS");
+        assert_eq!(
+            preflight_headers_disclosure_title(3),
+            "REQUEST HEADERS (3)"
+        );
+    }
 
     #[test]
     fn splits_standard_and_edge_case_extensions() {

@@ -2,14 +2,14 @@
 
 use std::path::PathBuf;
 
-use chronophoto_ui::components::BrandPlate;
+use chronophoto_ui::components::layout::BrandPlate;
 use chronophoto_ui::palette::{PaletteTone, ThemeBackdrop};
 use chronophoto_ui::platform::{
     apply_window_backdrop, assert_window_dark_mode, is_forced_mica_polarity,
     sync_theme_and_backdrops,
 };
 use chronophoto_ui::theme::ChronoAppExt;
-use chronophoto_ui::tokens::TYPE_HEADER;
+use chronophoto_ui::tokens::TYPE_MICRO;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{Theme, TitleBar};
 use gpui_kit::prelude::FluentBuilder;
@@ -26,9 +26,10 @@ use crate::assets::BRAND_LOGO_SVG;
 use crate::bridge::{EngineBridge, EngineCommand};
 use crate::curl_parser::{find_header_value, set_or_remove_header};
 use crate::modals::{
-    ConfirmAction, DuplicateBannerAction, DuplicateMatch, PreflightModalState, PreflightTab,
-    category_dropdown_extra_height, folder_dropdown_extra_height, render_confirm_modal,
-    render_preflight_card, split_filename_extension,
+    ConfirmAction, DuplicateBannerAction, DuplicateMatch, PreflightCallbacks, PreflightModalState,
+    PreflightTab, category_dropdown_extra_height, folder_dropdown_extra_height,
+    preflight_options_height, render_confirm_modal, render_preflight_card,
+    split_filename_extension,
 };
 use crate::notifications::ToastRequest;
 use crate::platform_hooks::open_file_in_shell;
@@ -85,7 +86,7 @@ impl PreflightWindow {
         let active_palette = cx.chrono().palette;
         let main_app_for_fallback = main_app.clone();
         let fallback_theme = settings.ui_theme.clone();
-        let fallback_accent = settings.ui_accent_override.clone();
+        let fallback_accent: Option<String> = None;
 
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -113,7 +114,7 @@ impl PreflightWindow {
                 )
             });
             window.activate_window();
-            entity
+            cx.new(|cx| gpui_kit::base::Root::new(entity, window, cx))
         }) {
             let backdrop_failed = handle
                 .update(cx, |_, window, _| {
@@ -318,6 +319,7 @@ impl PreflightWindow {
             category_dropdown_open: false,
             duplicate_match: None,
             recent_folders: Vec::new(),
+            headers_expanded: false,
         };
         self.sync_height(window);
 
@@ -385,6 +387,7 @@ impl PreflightWindow {
                 category_dropdown_open,
                 duplicate_match,
                 recent_folders,
+                headers_expanded,
                 ..
             } => match active_tab {
                 PreflightTab::General => {
@@ -400,7 +403,7 @@ impl PreflightWindow {
                     }
                     h
                 }
-                PreflightTab::Options => 272.0,
+                PreflightTab::Options => preflight_options_height(*headers_expanded),
             },
         };
         window.resize(size(px(460.0), px(target_h)));
@@ -817,14 +820,15 @@ impl PreflightWindow {
     }
 
     fn render_titlebar(&self, cx: &Context<Self>) -> impl IntoElement {
-        let palette = cx.chrono().palette;
-        let titlebar_bg = palette.titlebar_bg.hsla();
+        let chrono = cx.chrono();
+        let palette = chrono.palette;
+        let control_radius = chrono.tokens.radii.control;
+        let chrome_bg = palette.chrome_bg.hsla();
         let chrome_border = palette.chrome_border.hsla();
         let chrome_elevated = palette.chrome_elevated.hsla();
+        let chrome_hover = palette.chrome_hover.hsla();
         let chrome_text = palette.chrome_text.hsla();
         let chrome_muted = palette.chrome_muted.hsla();
-        let surface_hover = palette.surface_hover.hsla();
-        let accent = palette.accent.hsla();
         let mono = Theme::global(cx).mono_font_family.clone();
 
         let active_tab = match &self.state {
@@ -835,107 +839,133 @@ impl PreflightWindow {
         let e_opts = cx.entity().clone();
 
         TitleBar::new()
-            .bg(titlebar_bg)
-            .border_color(chrome_border)
+            .h(px(40.0))
+            .pl(px(8.0))
+            .pr(px(6.0))
+            .bg(chrome_bg)
+            .border_b_0()
             .child(
                 div()
+                    .w_full()
                     .h_full()
                     .flex()
                     .items_center()
-                    .child(BrandPlate::new("POSTHAZE").logo_svg(BRAND_LOGO_SVG))
+                    .gap_2()
+                    .child(
+                        div()
+                            .h(px(24.0))
+                            .when(active_tab.is_none(), |el| el.pr_2p5())
+                            .rounded(control_radius)
+                            .border_1()
+                            .border_color(chrome_border)
+                            .bg(chrome_elevated)
+                            .overflow_hidden()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
+                                    .when(active_tab.is_some(), |el| el.mr(px(-1.0)))
+                                    .child(BrandPlate::new("POSTHAZE").logo_svg(BRAND_LOGO_SVG)),
+                            )
+                            .when(active_tab.is_none(), |el| {
+                                el.child(
+                                    div()
+                                        .font_family(mono.clone())
+                                        .text_size(TYPE_MICRO)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(chrome_muted)
+                                        .child("ADD DOWNLOAD"),
+                                )
+                            }),
+                    )
                     .when_some(active_tab, |el, tab| {
                         el.child(
                             div()
-                                .id("pf-tb-add")
-                                .relative()
-                                .h_full()
-                                .px_2p5()
-                                .border_r_1()
+                                .h(px(24.0))
+                                .rounded(control_radius)
+                                .border_1()
                                 .border_color(chrome_border)
+                                .overflow_hidden()
                                 .flex()
                                 .items_center()
-                                .font_family(mono.clone())
-                                .text_size(TYPE_HEADER)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .cursor_pointer()
-                                .when(tab == PreflightTab::General, |el| {
-                                    el.bg(chrome_elevated)
-                                        .text_color(chrome_text)
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .bottom_0()
-                                                .left_0()
-                                                .right_0()
-                                                .h(px(2.0))
-                                                .bg(accent),
-                                        )
-                                })
-                                .when(tab != PreflightTab::General, |el| {
-                                    el.text_color(chrome_muted)
-                                        .hover(move |s| s.bg(surface_hover).text_color(chrome_text))
-                                })
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(move |_, window, cx| {
-                                    e_add.update(cx, |win, cx| {
-                                        win.select_tab(PreflightTab::General, window, cx);
-                                    });
-                                })
-                                .child("ADD DOWNLOAD"),
-                        )
-                        .child(
-                            div()
-                                .id("pf-tb-options")
-                                .relative()
-                                .h_full()
-                                .px_2p5()
-                                .border_r_1()
-                                .border_color(chrome_border)
-                                .flex()
-                                .items_center()
-                                .font_family(mono.clone())
-                                .text_size(TYPE_HEADER)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .cursor_pointer()
-                                .when(tab == PreflightTab::Options, |el| {
-                                    el.bg(chrome_elevated)
-                                        .text_color(chrome_text)
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .bottom_0()
-                                                .left_0()
-                                                .right_0()
-                                                .h(px(2.0))
-                                                .bg(accent),
-                                        )
-                                })
-                                .when(tab != PreflightTab::Options, |el| {
-                                    el.text_color(chrome_muted)
-                                        .hover(move |s| s.bg(surface_hover).text_color(chrome_text))
-                                })
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(move |_, window, cx| {
-                                    e_opts.update(cx, |win, cx| {
-                                        win.select_tab(PreflightTab::Options, window, cx);
-                                    });
-                                })
-                                .child("OPTIONS"),
-                        )
-                    })
-                    .when(active_tab.is_none(), |el| {
-                        el.child(
-                            div()
-                                .h_full()
-                                .px_2p5()
-                                .border_r_1()
-                                .border_color(chrome_border)
-                                .flex()
-                                .items_center()
-                                .font_family(mono)
-                                .text_size(TYPE_HEADER)
-                                .text_color(chrome_muted)
-                                .child("ADD DOWNLOAD"),
+                                .child(
+                                    div()
+                                        .id("pf-tb-add")
+                                        .h_full()
+                                        .px_2p5()
+                                        .border_r_1()
+                                        .border_color(chrome_border)
+                                        .bg(if tab == PreflightTab::General {
+                                            chrome_elevated
+                                        } else {
+                                            Hsla::transparent_black()
+                                        })
+                                        .when(tab != PreflightTab::General, |el| {
+                                            el.hover(move |s| {
+                                                s.bg(chrome_hover).text_color(chrome_text)
+                                            })
+                                        })
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .font_family(mono.clone())
+                                        .text_size(TYPE_MICRO)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(if tab == PreflightTab::General {
+                                            chrome_text
+                                        } else {
+                                            chrome_muted
+                                        })
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_click(move |_, window, cx| {
+                                            e_add.update(cx, |win, cx| {
+                                                win.select_tab(PreflightTab::General, window, cx);
+                                            });
+                                        })
+                                        .child("ADD DOWNLOAD"),
+                                )
+                                .child(
+                                    div()
+                                        .id("pf-tb-options")
+                                        .h_full()
+                                        .px_2p5()
+                                        .bg(if tab == PreflightTab::Options {
+                                            chrome_elevated
+                                        } else {
+                                            Hsla::transparent_black()
+                                        })
+                                        .when(tab != PreflightTab::Options, |el| {
+                                            el.hover(move |s| {
+                                                s.bg(chrome_hover).text_color(chrome_text)
+                                            })
+                                        })
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .font_family(mono)
+                                        .text_size(TYPE_MICRO)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(if tab == PreflightTab::Options {
+                                            chrome_text
+                                        } else {
+                                            chrome_muted
+                                        })
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_click(move |_, window, cx| {
+                                            e_opts.update(cx, |win, cx| {
+                                                win.select_tab(PreflightTab::Options, window, cx);
+                                            });
+                                        })
+                                        .child("OPTIONS"),
+                                ),
                         )
                     }),
             )
@@ -956,148 +986,156 @@ impl Render for PreflightWindow {
         let entity_open_dup = cx.entity().clone();
         let entity_toggle_cat = cx.entity().clone();
         let entity_pick_cat = cx.entity().clone();
+        let entity_toggle_headers = cx.entity().clone();
 
         let card = render_preflight_card(
             &self.state,
             cx,
             show_add_paused,
             self.settings.auto_categorize_folders,
-            |window, _| {
-                window.remove_window();
-            },
-            move |url, headers, window, cx| {
-                entity_retry.update(cx, |win, cx| {
-                    win.begin_probe(url, headers, window, cx);
-                });
-            },
-            move |delta, _, cx| {
-                entity_delta.update(cx, |win, cx| {
-                    if let PreflightModalState::Resolved { workers, .. } = &mut win.state {
-                        let next = (*workers as isize + delta).clamp(1, 32) as usize;
-                        *workers = next;
-                        cx.notify();
-                    }
-                });
-            },
-            move |start_now, window, cx| {
-                entity_confirm.update(cx, |win, cx| {
-                    win.confirm_preflight(start_now, window, cx);
-                });
-            },
-            move |edit_url, window, cx| {
-                entity_edit.update(cx, |win, cx| {
-                    let main_win = win.main_window;
-                    let main_app = win.main_app.clone();
-                    let _ = main_win.update(cx, |_, mw, cx| {
-                        let _ = main_app.update(cx, |app, cx| {
-                            app.url_input.update(cx, |st, cx| {
-                                st.set_value(edit_url, mw, cx);
-                            });
-                            cx.notify();
-                        });
-                        mw.activate_window();
+            PreflightCallbacks {
+                on_close: std::rc::Rc::new(|window, _| {
+                    window.remove_window();
+                }),
+                on_retry: std::rc::Rc::new(move |url, headers, window, cx| {
+                    entity_retry.update(cx, |win, cx| {
+                        win.begin_probe(url, headers, window, cx);
                     });
-                });
-                window.remove_window();
-            },
-            move |window, cx| {
-                entity_browse_dir.update(cx, |win, cx| {
-                    if let PreflightModalState::Resolved {
-                        dir_dropdown_open, ..
-                    } = &mut win.state
-                    {
-                        *dir_dropdown_open = false;
-                        win.sync_height(window);
-                    }
-                    win.browse_destination_dir(window, cx);
-                });
-            },
-            move |window, cx| {
-                entity_ext_lock.update(cx, |win, cx| {
-                    win.toggle_extension_lock(window, cx);
-                });
-            },
-            move |window, cx| {
-                entity_toggle_dropdown.update(cx, |win, cx| {
-                    if let PreflightModalState::Resolved {
-                        dir_dropdown_open,
-                        category_dropdown_open,
-                        ..
-                    } = &mut win.state
-                    {
-                        *dir_dropdown_open = !*dir_dropdown_open;
-                        if *dir_dropdown_open {
-                            *category_dropdown_open = false;
+                }),
+                on_worker_delta: std::rc::Rc::new(move |delta, _, cx| {
+                    entity_delta.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved { workers, .. } = &mut win.state {
+                            let next = (*workers as isize + delta).clamp(1, 32) as usize;
+                            *workers = next;
+                            cx.notify();
                         }
-                        win.sync_height(window);
-                        cx.notify();
-                    }
-                });
-            },
-            move |folder, window, cx| {
-                entity_recent_dir.update(cx, |win, cx| {
-                    if let PreflightModalState::Resolved {
-                        dir_input,
-                        dir_dropdown_open,
-                        ..
-                    } = &mut win.state
-                    {
-                        let value = folder.to_string_lossy().to_string();
-                        *dir_dropdown_open = false;
-                        dir_input.update(cx, |st, cx| {
-                            st.set_value(value, window, cx);
+                    });
+                }),
+                on_confirm: std::rc::Rc::new(move |start_now, window, cx| {
+                    entity_confirm.update(cx, |win, cx| {
+                        win.confirm_preflight(start_now, window, cx);
+                    });
+                }),
+                on_edit_url: std::rc::Rc::new(move |edit_url, window, cx| {
+                    entity_edit.update(cx, |win, cx| {
+                        let main_app = win.main_app.clone();
+                        let _ = main_app.update(cx, |app, cx| {
+                            app.open_add_url_window_with(Some(edit_url), cx);
                         });
-                        win.sync_height(window);
-                        cx.notify();
-                    }
-                });
-            },
-            move |action, window, cx| {
-                entity_open_dup.update(cx, |win, cx| {
-                    win.handle_duplicate_action(action, window, cx);
-                });
-            },
-            move |window, cx| {
-                entity_toggle_cat.update(cx, |win, cx| {
-                    if let PreflightModalState::Resolved {
-                        category_dropdown_open,
-                        dir_dropdown_open,
-                        ..
-                    } = &mut win.state
-                    {
-                        *category_dropdown_open = !*category_dropdown_open;
-                        if *category_dropdown_open {
+                    });
+                    window.remove_window();
+                }),
+                on_browse_dir: std::rc::Rc::new(move |window, cx| {
+                    entity_browse_dir.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved {
+                            dir_dropdown_open, ..
+                        } = &mut win.state
+                        {
                             *dir_dropdown_open = false;
+                            win.sync_height(window);
                         }
-                        win.sync_height(window);
-                        cx.notify();
-                    }
-                });
-            },
-            move |cat_id, window, cx| {
-                entity_pick_cat.update(cx, |win, cx| {
-                    if let PreflightModalState::Resolved {
-                        categories,
-                        selected_category_id,
-                        category_dropdown_open,
-                        dir_input,
-                        default_dir,
-                        ..
-                    } = &mut win.state
-                    {
-                        *selected_category_id = cat_id.clone();
-                        *category_dropdown_open = false;
-                        if let Some(cat) = categories.iter().find(|c| c.id == cat_id) {
-                            let next_dir = effective_category_dir(cat, default_dir.as_path());
-                            let value = next_dir.to_string_lossy().to_string();
+                        win.browse_destination_dir(window, cx);
+                    });
+                }),
+                on_toggle_ext_lock: std::rc::Rc::new(move |window, cx| {
+                    entity_ext_lock.update(cx, |win, cx| {
+                        win.toggle_extension_lock(window, cx);
+                    });
+                }),
+                on_toggle_dir_dropdown: std::rc::Rc::new(move |window, cx| {
+                    entity_toggle_dropdown.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved {
+                            dir_dropdown_open,
+                            category_dropdown_open,
+                            ..
+                        } = &mut win.state
+                        {
+                            *dir_dropdown_open = !*dir_dropdown_open;
+                            if *dir_dropdown_open {
+                                *category_dropdown_open = false;
+                            }
+                            win.sync_height(window);
+                            cx.notify();
+                        }
+                    });
+                }),
+                on_pick_recent_dir: std::rc::Rc::new(move |folder, window, cx| {
+                    entity_recent_dir.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved {
+                            dir_input,
+                            dir_dropdown_open,
+                            ..
+                        } = &mut win.state
+                        {
+                            let value = folder.to_string_lossy().to_string();
+                            *dir_dropdown_open = false;
                             dir_input.update(cx, |st, cx| {
                                 st.set_value(value, window, cx);
                             });
+                            win.sync_height(window);
+                            cx.notify();
                         }
-                        win.sync_height(window);
-                        cx.notify();
-                    }
-                });
+                    });
+                }),
+                on_open_duplicate: std::rc::Rc::new(move |action, window, cx| {
+                    entity_open_dup.update(cx, |win, cx| {
+                        win.handle_duplicate_action(action, window, cx);
+                    });
+                }),
+                on_toggle_category_dropdown: std::rc::Rc::new(move |window, cx| {
+                    entity_toggle_cat.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved {
+                            category_dropdown_open,
+                            dir_dropdown_open,
+                            ..
+                        } = &mut win.state
+                        {
+                            *category_dropdown_open = !*category_dropdown_open;
+                            if *category_dropdown_open {
+                                *dir_dropdown_open = false;
+                            }
+                            win.sync_height(window);
+                            cx.notify();
+                        }
+                    });
+                }),
+                on_pick_category: std::rc::Rc::new(move |cat_id, window, cx| {
+                    entity_pick_cat.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved {
+                            categories,
+                            selected_category_id,
+                            category_dropdown_open,
+                            dir_input,
+                            default_dir,
+                            ..
+                        } = &mut win.state
+                        {
+                            *selected_category_id = cat_id.clone();
+                            *category_dropdown_open = false;
+                            if let Some(cat) = categories.iter().find(|c| c.id == cat_id) {
+                                let next_dir = effective_category_dir(cat, default_dir.as_path());
+                                let value = next_dir.to_string_lossy().to_string();
+                                dir_input.update(cx, |st, cx| {
+                                    st.set_value(value, window, cx);
+                                });
+                            }
+                            win.sync_height(window);
+                            cx.notify();
+                        }
+                    });
+                }),
+                on_headers_expand_change: std::rc::Rc::new(move |expanded, window, cx| {
+                    entity_toggle_headers.update(cx, |win, cx| {
+                        if let PreflightModalState::Resolved {
+                            headers_expanded, ..
+                        } = &mut win.state
+                        {
+                            *headers_expanded = expanded;
+                            win.sync_height(window);
+                            cx.notify();
+                        }
+                    });
+                }),
             },
         );
 

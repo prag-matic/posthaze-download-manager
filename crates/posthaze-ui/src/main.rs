@@ -2,9 +2,11 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod add_url_window;
 mod assets;
 mod bridge;
 mod browser_integration;
+mod command_palette;
 mod context_menu;
 mod curl_parser;
 mod diagnostics;
@@ -28,15 +30,21 @@ mod view_model;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use chronophoto_ui::components::{
-    AlertBanner, AlertTone, BrandPlate, CellBorder, GridCellButton, GridStatusDot, GridTone,
-    SashAxis, SplitSash,
+use chronophoto_ui::ChronoToastExt as _;
+use chronophoto_ui::components::actions::GridCellButton;
+use chronophoto_ui::components::indicators::{AlertBanner, GridStatusDot};
+use chronophoto_ui::components::layout::{
+    BrandPlate, PaneBay, PaneBayTone, PanePlate, PanePlateTone, SashAxis, SplitSash, StatusBar,
+    WindowTitleBar,
 };
+use chronophoto_ui::components::menus::CommandState;
+use chronophoto_ui::components::shared::{AlertTone, CellBorder, GridTone};
+use chronophoto_ui::palette::ThemeBackdrop;
 use chronophoto_ui::platform::{
     observe_window_backdrop_sync, spawn_mica_preference_listener, sync_theme_and_backdrops,
 };
 use chronophoto_ui::theme::ChronoAppExt;
-use chronophoto_ui::tokens::{TYPE_HEADER, TYPE_MICRO};
+use chronophoto_ui::tokens::TYPE_MICRO;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon, Theme, TitleBar};
@@ -49,7 +57,8 @@ use posthaze_engine::{
 
 use crate::assets::{BRAND_LOGO_SVG, PosthazeAssets};
 use crate::bridge::{EngineBridge, EngineCommand, EngineSnapshot};
-use crate::context_menu::{ContextMenuAction, ContextMenuState, render_context_menu};
+use crate::command_palette::render_command_palette;
+use crate::context_menu::ContextMenuAction;
 use crate::curl_parser::parse_url_or_curl;
 use crate::inspector::{InspectorCallbacks, render_inspector};
 use crate::modals::{
@@ -57,25 +66,37 @@ use crate::modals::{
 };
 use crate::motion::DownloadMotion;
 use crate::notifications::{
-    ToastActivation, ToastDispatcher, ToastRequest, init_toast_notifications,
+    InAppToastSpec, ToastActivation, ToastDispatcher, ToastRequest, browser_capture_toast,
+    checksum_copied_toast, clipboard_empty_toast, init_toast_notifications, integrity_result_toast,
+    settings_saved_toast, theme_switched_toast, update_available_toast, update_up_to_date_toast,
 };
 use crate::platform_hooks::{
     TaskbarProgressState, hide_window_to_tray, is_window_visible, open_file_in_shell,
     open_folder_in_shell, set_keep_system_awake, set_process_eco_qos, show_window_from_tray,
     spawn_completion_hook, sync_taskbar_progress, sync_windows_startup_registry,
 };
+use crate::add_url_window::{AddUrlWindow, AddUrlWindowHandle};
 use crate::preflight_window::PreflightWindow;
 use crate::settings_modal::SettingsTab;
 use crate::settings_window::{SettingsWindow, SettingsWindowHandle};
 use crate::updater::UpdateState;
 use crate::view_model::{
-    COLLAPSED_INSPECTOR_HEIGHT, DEFAULT_INSPECTOR_HEIGHT, DEFAULT_SIDEBAR_WIDTH,
-    FilterTab, INSPECTOR_MAGNETIC_SNAP_RADIUS, KeyboardAction, KeyboardContext,
-    MIN_SIDEBAR_WIDTH, PrimaryDownloadAction, QueueController, RAIL_SIDEBAR_WIDTH,
-    SIDEBAR_MAGNETIC_SNAP_RADIUS, SortColumn, SortDirection, ToastEvent, UiEffect,
-    apply_magnetic_detent, compute_layout_profile, derive_display_filename, resolve_inspector_drag,
-    resolve_keyboard_action, resolve_sidebar_drag,
+    COLLAPSED_INSPECTOR_HEIGHT, CommandPaletteAction, DEFAULT_INSPECTOR_HEIGHT,
+    DEFAULT_SIDEBAR_WIDTH, FilterTab, INSPECTOR_MAGNETIC_SNAP_RADIUS, KeyboardAction,
+    KeyboardContext, PrimaryDownloadAction, QueueController, RAIL_SIDEBAR_WIDTH, SortColumn,
+    SortDirection, ToastEvent, UiEffect, apply_magnetic_detent, compute_layout_profile, compute_status_bar_telemetry,
+    derive_display_filename, resolve_inspector_drag, resolve_keyboard_action, resolve_sidebar_drag,
 };
+
+fn push_toast_to_window(
+    window_handle: AnyWindowHandle,
+    cx: &mut App,
+    item: chronophoto_ui::components::feedback::ToastItem,
+) {
+    let _ = cx.update_window(window_handle, |_, window, cx| {
+        cx.push_toast(window, item);
+    });
+}
 
 /// Resolves the active `(theme_id, accent_override)` pair, preferring an open
 /// Settings live-preview draft over persisted `Settings`.
@@ -103,7 +124,7 @@ fn main() {
     gpui_kit::application()
         .with_assets(PosthazeAssets)
         .run(move |cx| {
-            gpui_kit::init(cx);
+            chronophoto_ui::init(cx);
             let initial_palette = sync_theme_and_backdrops(
                 &initial_settings.ui_theme,
                 initial_settings.ui_accent_override.as_deref(),
@@ -120,13 +141,13 @@ fn main() {
                 show: !start_minimized,
                 focus: !start_minimized,
                 window_min_size: Some(size(px(1020.0), px(640.0))),
-                ..TitleBar::window_options()
+                ..WindowTitleBar::window_options()
             };
 
             let bridge_for_win = bridge.clone();
             let startup_settings = initial_settings.clone();
             gpui_kit::open_window(window_options, cx, move |window, cx| {
-                cx.new(|cx| {
+                let view = cx.new(|cx| {
                     PosthazeApp::new(
                         bridge_for_win,
                         startup_settings,
@@ -134,7 +155,8 @@ fn main() {
                         window,
                         cx,
                     )
-                })
+                });
+                cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
             })
             .expect("failed to open Posthaze window");
 
@@ -172,17 +194,21 @@ pub(crate) struct PosthazeApp {
     pub(crate) sort_col: SortColumn,
     pub(crate) sort_dir: SortDirection,
     status_banner: Option<String>,
+    add_url_window: Option<AddUrlWindowHandle>,
     settings_window: Option<SettingsWindowHandle>,
     settings_theme_preview: Option<(String, Option<String>)>,
     confirm_modal: Option<ConfirmAction>,
     file_op_modal: Option<FileOpModalState>,
-    context_menu: Option<ContextMenuState>,
+    command_palette_open: bool,
+    command_state: Entity<CommandState>,
     next_probe_cascade: usize,
     pub(crate) sidebar_width: f32,
     pub(crate) sidebar_collapsed: bool,
     pub(crate) inspector_height: f32,
     pub(crate) inspector_collapsed: bool,
     active_resize: Option<ActiveResize>,
+    last_resize_notify: Option<Instant>,
+    resize_notify_pending: bool,
     pub(crate) pending_file_drag: Option<PendingFileDrag>,
     pub(crate) motion: DownloadMotion,
     motion_loop_running: bool,
@@ -266,17 +292,21 @@ impl PosthazeApp {
             sort_col: SortColumn::CreatedAt,
             sort_dir: SortDirection::Descending,
             status_banner: None,
+            add_url_window: None,
             settings_window: None,
             settings_theme_preview: None,
             confirm_modal: None,
             file_op_modal: None,
-            context_menu: None,
+            command_palette_open: false,
+            command_state: cx.new(|cx| CommandState::new(window, cx)),
             next_probe_cascade: 0,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             sidebar_collapsed: true,
             inspector_height: DEFAULT_INSPECTOR_HEIGHT,
             inspector_collapsed: true,
             active_resize: None,
+            last_resize_notify: None,
+            resize_notify_pending: false,
             pending_file_drag: None,
             motion: DownloadMotion::default(),
             motion_loop_running: false,
@@ -468,6 +498,10 @@ impl PosthazeApp {
 
     pub(crate) fn notify_toast(&self, req: ToastRequest) {
         self.toast_dispatcher.show(req);
+    }
+
+    pub(crate) fn push_in_app_toast(&self, spec: InAppToastSpec, cx: &mut App) {
+        push_toast_to_window(self.window_handle, cx, spec.into_toast_item());
     }
 
     fn dispatch_hydrated_download_toast(
@@ -761,6 +795,15 @@ impl PosthazeApp {
                         let bridge_for_win = bridge.clone();
                         let main_app = this.clone();
                         cx.update(|cx| {
+                            let target_label = req
+                                .filename
+                                .clone()
+                                .unwrap_or_else(|| req.url.clone());
+                            push_toast_to_window(
+                                window_handle,
+                                cx,
+                                browser_capture_toast(&target_label).into_toast_item(),
+                            );
                             let (settings, categories, cascade) = main_app
                                 .update(cx, |app, _| {
                                     let idx = app.next_probe_cascade;
@@ -956,6 +999,39 @@ impl PosthazeApp {
         .detach();
     }
 
+    fn notify_resize_frame(&mut self, force_immediate: bool, cx: &mut Context<Self>) {
+        const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+        let now = Instant::now();
+        let elapsed = self
+            .last_resize_notify
+            .map(|prev| now.saturating_duration_since(prev));
+
+        if force_immediate || elapsed.is_none_or(|dt| dt >= FRAME_INTERVAL) {
+            self.last_resize_notify = Some(now);
+            self.resize_notify_pending = false;
+            cx.notify();
+            return;
+        }
+
+        if self.resize_notify_pending {
+            return;
+        }
+        self.resize_notify_pending = true;
+        let wait = FRAME_INTERVAL.saturating_sub(elapsed.unwrap_or(Duration::ZERO));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |app, cx| {
+                if !app.resize_notify_pending {
+                    return;
+                }
+                app.resize_notify_pending = false;
+                app.last_resize_notify = Some(Instant::now());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn submit_url_from_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.url_input.read(cx).value().to_string();
         let trimmed = raw.trim();
@@ -987,7 +1063,7 @@ impl PosthazeApp {
                 return;
             }
         }
-        self.status_banner = Some("Clipboard does not contain a URL.".to_string());
+        cx.push_toast(window, clipboard_empty_toast().into_toast_item());
         cx.notify();
     }
 
@@ -1048,6 +1124,52 @@ impl PosthazeApp {
     fn restart_fresh_download(&mut self, id: DownloadId, cx: &mut Context<Self>) {
         self.queue.clear_started_notification(&id);
         self.run_command(EngineCommand::RestartFresh(id), cx);
+    }
+
+    pub(crate) fn clear_add_url_window(&mut self) {
+        self.add_url_window = None;
+    }
+
+    pub(crate) fn open_add_url_window(&mut self, cx: &mut Context<Self>) {
+        self.open_add_url_window_with(None, cx);
+    }
+
+    pub(crate) fn open_add_url_window_with(
+        &mut self,
+        initial_url: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(win_ref) = &self.add_url_window
+            && win_ref
+                .window
+                .update(cx, |_, window, cx| {
+                    win_ref.entity.update(cx, |win, cx| {
+                        if let Some(url) = initial_url.clone() {
+                            win.set_url(url, window, cx);
+                        } else {
+                            win.focus_input(window, cx);
+                        }
+                    });
+                    window.activate_window();
+                })
+                .is_ok()
+        {
+            return;
+        }
+        let handle = AddUrlWindow::open(
+            self.queue.settings.ui_theme.clone(),
+            self.window_handle,
+            cx.entity().downgrade(),
+            cx,
+        );
+        if let (Some(win_ref), Some(url)) = (&handle, initial_url) {
+            let _ = win_ref.window.update(cx, |_, window, cx| {
+                win_ref.entity.update(cx, |win, cx| {
+                    win.set_url(url, window, cx);
+                });
+            });
+        }
+        self.add_url_window = handle;
     }
 
     pub(crate) fn open_settings_window(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
@@ -1125,15 +1247,20 @@ impl PosthazeApp {
                         .available_release()
                         .is_some_and(|prev| prev.version == ver);
                     app.set_update_state(UpdateState::Available(info), cx);
-                    if !was_same && !is_active {
-                        app.notify_toast(ToastRequest::UpdateAvailable {
-                            version: ver.to_string(),
-                        });
+                    if !was_same {
+                        let ver_str = ver.to_string();
+                        app.push_in_app_toast(update_available_toast(&ver_str), cx);
+                        if !is_active {
+                            app.notify_toast(ToastRequest::UpdateAvailable {
+                                version: ver_str,
+                            });
+                        }
                     }
                 }
                 Ok(None) => {
                     if !background {
                         app.set_update_state(UpdateState::UpToDate, cx);
+                        app.push_in_app_toast(update_up_to_date_toast(), cx);
                     }
                 }
                 Err(err) => {
@@ -1276,6 +1403,7 @@ impl PosthazeApp {
         }
         self.run_command(EngineCommand::SaveCategories(new_categories), cx);
         self.run_command(EngineCommand::UpdateSettings(new_settings), cx);
+        self.push_in_app_toast(settings_saved_toast(), cx);
     }
 
     fn pause_download(&mut self, id: DownloadId, cx: &mut Context<Self>) {
@@ -1542,7 +1670,6 @@ impl PosthazeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.context_menu = None;
         let record = self.queue.records.iter().find(|r| r.id == id).cloned();
 
         match action {
@@ -1602,13 +1729,48 @@ impl PosthazeApp {
                     let res = rx.await;
                     let _ = this.update(cx, |app, cx| {
                         if let Some(FileOpModalState::Integrity {
-                            checksums, error, ..
+                            filename,
+                            expected_input,
+                            checksums,
+                            server_digest,
+                            error,
                         }) = &mut app.file_op_modal
                         {
-                            match res {
-                                Ok(Ok(hashes)) => *checksums = Some(hashes),
-                                Ok(Err(err)) => *error = Some(err.to_string()),
-                                Err(_) => *error = Some("Engine bridge closed".to_string()),
+                            let toast_spec = match res {
+                                Ok(Ok(hashes)) => {
+                                    let expected_raw = expected_input.read(cx).value();
+                                    let parsed = posthaze_engine::parse_expected_checksum(
+                                        &expected_raw,
+                                    )
+                                    .or_else(|| {
+                                        server_digest.as_ref().map(|(a, h)| (Some(*a), h.clone()))
+                                    });
+                                    let toast = parsed.map(|(algo, hex)| {
+                                        match hashes.match_expected(algo, &hex) {
+                                            Some(matched) => {
+                                                integrity_result_toast(filename, true, matched.label())
+                                            }
+                                            None => integrity_result_toast(
+                                                filename,
+                                                false,
+                                                algo.map_or("SHA-256 / BLAKE3", |a| a.label()),
+                                            ),
+                                        }
+                                    });
+                                    *checksums = Some(hashes);
+                                    toast
+                                }
+                                Ok(Err(err)) => {
+                                    *error = Some(err.to_string());
+                                    None
+                                }
+                                Err(_) => {
+                                    *error = Some("Engine bridge closed".to_string());
+                                    None
+                                }
+                            };
+                            if let Some(spec) = toast_spec {
+                                app.push_in_app_toast(spec, cx);
                             }
                             cx.notify();
                         }
@@ -1902,7 +2064,6 @@ impl Render for PosthazeApp {
         let inspector = render_inspector(
             selected_row,
             &selected_segments,
-            px(animated_inspector_height),
             render_inspector_collapsed,
             inspector_motion,
             cx,
@@ -1963,10 +2124,10 @@ impl Render for PosthazeApp {
                 move |_, cx| {
                     e_confirm.update(cx, |app, cx| app.execute_file_op_confirm(cx));
                 },
-                move |algo, hash, _, cx| {
+                move |algo, hash, window, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(hash));
-                    e_copy.update(cx, |app, cx| {
-                        app.status_banner = Some(format!("{algo} checksum copied to clipboard."));
+                    cx.push_toast(window, checksum_copied_toast(algo).into_toast_item());
+                    e_copy.update(cx, |_, cx| {
                         cx.notify();
                     });
                 },
@@ -2083,29 +2244,6 @@ impl Render for PosthazeApp {
             )
         });
 
-        let context_menu_overlay = self.context_menu.as_ref().and_then(|menu| {
-            let row = self.queue.row_by_id(&menu.download_id)?;
-            let e_close = cx.entity().clone();
-            let e_action = cx.entity().clone();
-            Some(render_context_menu(
-                row,
-                menu.anchor,
-                viewport,
-                cx,
-                move |_, cx| {
-                    e_close.update(cx, |app, cx| {
-                        app.context_menu = None;
-                        cx.notify();
-                    });
-                },
-                move |id, action, window, cx| {
-                    e_action.update(cx, |app, cx| {
-                        app.execute_context_menu_action(id, action, window, cx);
-                    });
-                },
-            ))
-        });
-
         let active_resize = self.active_resize;
         let resizing_sidebar = matches!(active_resize, Some(ActiveResize::Sidebar { .. }));
         let resizing_inspector = matches!(active_resize, Some(ActiveResize::Inspector { .. }));
@@ -2135,6 +2273,14 @@ impl Render for PosthazeApp {
                 let ctrl_or_cmd =
                     event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
                 let shift = event.keystroke.modifiers.shift;
+                if ctrl_or_cmd && key == "k" {
+                    app.command_palette_open = !app.command_palette_open;
+                    cx.notify();
+                    return;
+                }
+                if app.command_palette_open {
+                    return;
+                }
                 if ctrl_or_cmd && key == "q" {
                     app.quitting = true;
                     cx.quit();
@@ -2166,9 +2312,6 @@ impl Render for PosthazeApp {
                             changed = true;
                         }
                         if app.file_op_modal.take().is_some() {
-                            changed = true;
-                        }
-                        if app.context_menu.take().is_some() {
                             changed = true;
                         }
                         if changed {
@@ -2241,22 +2384,20 @@ impl Render for PosthazeApp {
                 if let Some(resize) = app.active_resize {
                     if event.pressed_button != Some(MouseButton::Left) {
                         app.active_resize = None;
+                        app.resize_notify_pending = false;
+                        app.last_resize_notify = None;
                         cx.notify();
                         return;
                     }
+                    let mut force_immediate = false;
                     match resize {
                         ActiveResize::Sidebar {
                             start_x,
                             start_width,
                         } => {
                             let delta = f32::from(event.position.x - start_x);
-                            let (detented, did_snap) = apply_magnetic_detent(
-                                start_width + delta,
-                                DEFAULT_SIDEBAR_WIDTH,
-                                SIDEBAR_MAGNETIC_SNAP_RADIUS,
-                            );
-                            let (collapsed, expanded_width) =
-                                resolve_sidebar_drag(detented, app.sidebar_width);
+                            let (collapsed, expanded_width, did_snap) =
+                                resolve_sidebar_drag(start_width + delta, app.sidebar_width);
                             let was_collapsed = app.sidebar_collapsed;
                             let width_changed = (expanded_width - app.sidebar_width).abs() > 0.5;
                             app.sidebar_collapsed = collapsed;
@@ -2265,6 +2406,7 @@ impl Render for PosthazeApp {
                             if (did_snap && width_changed) || (collapsed != was_collapsed) {
                                 app.motion.trigger_sash_detent(Instant::now());
                                 app.ensure_motion_loop(cx);
+                                force_immediate = true;
                             }
                         }
                         ActiveResize::Inspector {
@@ -2288,10 +2430,11 @@ impl Render for PosthazeApp {
                             if (did_snap && height_changed) || (collapsed != was_collapsed) {
                                 app.motion.trigger_sash_detent(Instant::now());
                                 app.ensure_motion_loop(cx);
+                                force_immediate = true;
                             }
                         }
                     }
-                    cx.notify();
+                    app.notify_resize_frame(force_immediate, cx);
                     return;
                 }
 
@@ -2312,31 +2455,67 @@ impl Render for PosthazeApp {
                 cx.listener(|app, _, _, cx| {
                     app.pending_file_drag = None;
                     if app.active_resize.take().is_some() {
+                        app.resize_notify_pending = false;
+                        app.last_resize_notify = None;
                         cx.notify();
                     }
                 }),
             )
             .child(self.render_titlebar(active_slots, total_speed, total_count, cx))
-            .child(
-                div()
+            .child({
+                let target_sidebar_w = if self.sidebar_collapsed {
+                    RAIL_SIDEBAR_WIDTH
+                } else {
+                    self.sidebar_width
+                };
+                let sidebar_plate_w = self.motion.current_sidebar_width(target_sidebar_w);
+
+                let table_plate_tone = if cx.chrono().palette.backdrop == ThemeBackdrop::Mica {
+                    PanePlateTone::ChromeElevated
+                } else {
+                    PanePlateTone::Surface
+                };
+
+                PaneBay::new("workspace-bay")
+                    .axis(Axis::Horizontal)
+                    .tone(PaneBayTone::Chrome)
+                    .gutter(px(0.0))
+                    .px(px(8.0))
+                    .pt(px(0.0))
+                    .pb(px(8.0))
                     .flex_1()
-                    .min_h_0()
-                    .flex()
                     .overflow_hidden()
-                    // Left Navigation & Filter Rail (52px icon rail when collapsed, 180-380px when expanded)
-                    .child(self.render_sidebar(self.queue.all_rows(), total_speed, active_slots, cx))
+                    // Left Navigation & Filter Rail (52px icon rail when snapped/collapsed, freeform up to 380px)
+                    .child(
+                        PanePlate::new("sidebar-plate")
+                            .tone(PanePlateTone::ChromeElevated)
+                            .w(px(sidebar_plate_w))
+                            .flex_shrink_0()
+                            .overflow_hidden()
+                            .child(self.render_sidebar(
+                                self.queue.all_rows(),
+                                total_speed,
+                                active_slots,
+                                cx,
+                            )),
+                    )
                     .child({
                         let detent_flash = self.motion.sash_detent_flash(Instant::now());
-                        let is_snapped = !self.sidebar_collapsed
+                        let is_rail_snapped = self.sidebar_collapsed
+                            || (sidebar_plate_w - RAIL_SIDEBAR_WIDTH).abs() < 0.5;
+                        let is_default_snapped = !is_rail_snapped
                             && (self.sidebar_width - DEFAULT_SIDEBAR_WIDTH).abs() < 0.5;
-                        let label = if self.sidebar_collapsed {
+                        let is_snapped = is_rail_snapped || is_default_snapped;
+                        let label = if is_rail_snapped {
                             format!("RAIL {:.0} px", RAIL_SIDEBAR_WIDTH)
-                        } else if is_snapped {
+                        } else if is_default_snapped {
                             format!("{:.0} px · DEFAULT", self.sidebar_width)
                         } else {
                             format!("{:.0} px", self.sidebar_width)
                         };
                         SplitSash::new("sidebar-resize", SashAxis::Vertical)
+                            .recessed(true)
+                            .w(px(8.0))
                             .active(resizing_sidebar)
                             .snapped(is_snapped)
                             .detent_flash(detent_flash)
@@ -2378,18 +2557,25 @@ impl Render for PosthazeApp {
                             .min_w_0()
                             .h_full()
                             .overflow_hidden()
-                            .child(self.render_toolbar(profile, cx))
+                            .child(
+                                PanePlate::new("toolbar-plate")
+                                    .tone(PanePlateTone::ChromeElevated)
+                                    .h(px(36.0))
+                                    .flex_shrink_0()
+                                    .mb(px(8.0))
+                                    .overflow_hidden()
+                                    .child(self.render_toolbar(profile, cx)),
+                            )
                             .when_some(self.status_banner.clone(), |el, msg| {
                                 el.child(
-                                    AlertBanner::new(msg)
-                                        .id("status-banner")
+                                    AlertBanner::new("status-banner", msg)
                                         .tone(AlertTone::Danger)
                                         .action(
                                             GridCellButton::new("dismiss-status-banner")
                                                 .icon(IconName::X)
                                                 .tooltip("Dismiss")
                                                 .tone(GridTone::Danger)
-                                                .border(CellBorder::Left)
+                                                .border(CellBorder::Start)
                                                 .compact(true)
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.status_banner = None;
@@ -2398,15 +2584,22 @@ impl Render for PosthazeApp {
                                         ),
                                 )
                             })
-                            .child(self.render_table(
-                                visible_ids,
-                                is_empty_queue,
-                                profile,
-                                cx,
-                            ))
-                            .when(self.category_filter_dropdown_open, |el| {
-                                el.child(self.render_category_filter_overlay(cx))
-                            })
+                            .child(
+                                PanePlate::new("table-plate")
+                                    .tone(table_plate_tone)
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_hidden()
+                                    .child(self.render_table(
+                                        visible_ids,
+                                        is_empty_queue,
+                                        profile,
+                                        cx,
+                                    ))
+                                    .when(self.category_filter_dropdown_open, |el| {
+                                        el.child(self.render_category_filter_overlay(cx))
+                                    }),
+                            )
                             .child({
                                 let detent_flash = self.motion.sash_detent_flash(Instant::now());
                                 let is_snapped = !self.inspector_collapsed
@@ -2420,6 +2613,8 @@ impl Render for PosthazeApp {
                                     format!("{:.0} px", self.inspector_height)
                                 };
                                 SplitSash::new("inspector-resize", SashAxis::Horizontal)
+                                    .recessed(true)
+                                    .h(px(8.0))
                                     .active(resizing_inspector)
                                     .snapped(is_snapped)
                                     .detent_flash(detent_flash)
@@ -2454,12 +2649,41 @@ impl Render for PosthazeApp {
                                         cx.notify();
                                     }))
                             })
-                            .child(inspector),
-                    ),
-            )
-            .when_some(context_menu_overlay, |el, overlay| el.child(overlay))
+                            .child(
+                                PanePlate::new("inspector-plate")
+                                    .tone(PanePlateTone::ChromeElevated)
+                                    .h(px(animated_inspector_height))
+                                    .flex_shrink_0()
+                                    .overflow_hidden()
+                                    .child(inspector),
+                            ),
+                    )
+            })
+            .child({
+                let telemetry = compute_status_bar_telemetry(
+                    self.queue.all_rows(),
+                    self.queue.settings.max_concurrent_downloads,
+                );
+                let dot_color = if telemetry.active_count > 0 {
+                    cx.chrono().palette.accent.hsla()
+                } else {
+                    cx.chrono().palette.chrome_border.hsla()
+                };
+                StatusBar::new("main-status-bar")
+                    .start(telemetry.queue_summary())
+                    .center(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(GridStatusDot::new(dot_color).size(6.0).round(false))
+                            .child(telemetry.speed_summary()),
+                    )
+                    .end(telemetry.workers_summary())
+            })
             .when_some(file_op_overlay, |el, overlay| el.child(overlay))
             .when_some(confirm_overlay, |el, overlay| el.child(overlay))
+            .child(self.render_command_palette(cx))
     }
 }
 
@@ -2471,12 +2695,15 @@ impl PosthazeApp {
         total_count: usize,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let palette = cx.chrono().palette;
-        let titlebar_bg = palette.titlebar_bg.hsla();
+        let chrono = cx.chrono();
+        let palette = chrono.palette;
+        let control_radius = chrono.tokens.radii.control;
+        let chrome_bg = palette.chrome_bg.hsla();
         let chrome_border = palette.chrome_border.hsla();
+        let chrome_elevated = palette.chrome_elevated.hsla();
         let chrome_muted = palette.chrome_muted.hsla();
+        let chrome_text = palette.chrome_text.hsla();
         let accent = palette.accent.hsla();
-        let accent_hover = palette.accent_hover.hsla();
         let accent_fg = palette.accent_foreground.hsla();
         let mono = Theme::global(cx).mono_font_family.clone();
 
@@ -2484,106 +2711,199 @@ impl PosthazeApp {
             let label = format!("Update v{}", info.version);
             div()
                 .id("titlebar-update-chip")
-                .h_full()
+                .h(px(24.0))
                 .px_2p5()
-                .border_r_1()
+                .rounded(control_radius)
+                .border_1()
                 .border_color(chrome_border)
-                .bg(accent)
-                .hover(move |s| s.bg(accent_hover))
+                .bg(chrome_elevated)
+                .hover(move |s| s.bg(accent).text_color(accent_fg))
                 .cursor_pointer()
                 .flex()
                 .items_center()
                 .gap_1()
                 .font_family(mono.clone())
                 .text_size(TYPE_MICRO)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(accent_fg)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(chrome_text)
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.open_settings_window(SettingsTab::System, cx);
                 }))
-                .child(Icon::new(IconName::ArrowDown).size(px(14.0)))
+                .child(Icon::new(IconName::ArrowDown).size(px(13.0)))
                 .child(label)
         });
 
-        let target_sidebar_w = if self.sidebar_collapsed {
-            RAIL_SIDEBAR_WIDTH
-        } else {
-            self.sidebar_width
-        };
-        let current_sidebar_w = self.motion.current_sidebar_width(target_sidebar_w);
-        let align_to_sidebar = current_sidebar_w >= MIN_SIDEBAR_WIDTH;
-
-        TitleBar::new()
-            .pl_0()
-            .bg(titlebar_bg)
+        let brand_pill = div()
+            .h(px(24.0))
+            .px_2p5()
+            .rounded(control_radius)
+            .border_1()
             .border_color(chrome_border)
+            .bg(chrome_elevated)
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(BrandPlate::new("POSTHAZE").logo_svg(BRAND_LOGO_SVG))
             .child(
                 div()
+                    .font_family(mono.clone())
+                    .text_size(TYPE_MICRO)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(chrome_muted)
+                    .child(concat!("v", env!("CARGO_PKG_VERSION"), " beta")),
+            );
+
+        let telemetry_pill = self.queue.settings.ui_show_titlebar_telemetry.then(|| {
+            div()
+                .h(px(24.0))
+                .px_2p5()
+                .rounded(control_radius)
+                .border_1()
+                .border_color(chrome_border)
+                .bg(chrome_elevated)
+                .flex()
+                .items_center()
+                .gap_2()
+                .font_family(mono)
+                .text_size(TYPE_MICRO)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(chrome_muted)
+                .child(
+                    GridStatusDot::new(if active_slots > 0 {
+                        accent
+                    } else {
+                        chrome_border
+                    })
+                    .size(6.0)
+                    .round(false),
+                )
+                .child(if active_slots > 0 {
+                    format!(
+                        "Active {active_slots}/{} · {}",
+                        self.queue.settings.max_concurrent_downloads,
+                        view_model::format_speed(total_speed)
+                    )
+                } else {
+                    format!("Idle · {total_count} queued")
+                })
+        });
+
+        TitleBar::new()
+            .h(px(40.0))
+            .pl(px(8.0))
+            .pr(px(6.0))
+            .bg(chrome_bg)
+            .border_b_0()
+            .child(
+                div()
+                    .w_full()
                     .h_full()
                     .flex()
                     .items_center()
+                    .justify_between()
+                    .gap_2()
                     .child(
                         div()
-                            .h_full()
-                            .pl(px(12.0))
-                            .border_r_1()
-                            .border_color(chrome_border)
                             .flex()
                             .items_center()
-                            .when(align_to_sidebar, |el| el.min_w(px(current_sidebar_w + 4.0)))
-                            // Brand cell
-                            .child(BrandPlate::new("POSTHAZE").logo_svg(BRAND_LOGO_SVG))
-                            // Version cell (stretches to meet the expanded sidebar sash seam)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .h_full()
-                                    .px_2p5()
-                                    .flex()
-                                    .items_center()
-                                    .font_family(mono.clone())
-                                    .text_size(TYPE_HEADER)
-                                    .text_color(chrome_muted)
-                                    .child(concat!("v", env!("CARGO_PKG_VERSION"), " beta")),
-                            ),
+                            .gap_2()
+                            .child(brand_pill)
+                            .when_some(update_chip, |el, chip| el.child(chip))
+                            .when_some(telemetry_pill, |el, pill| el.child(pill)),
                     )
-                    // Update available chip
-                    .when_some(update_chip, |el, chip| el.child(chip))
-                    // Engine / Queue telemetry cell
-                    .when(self.queue.settings.ui_show_titlebar_telemetry, |el| {
-                        el.child(
-                            div()
-                                .h_full()
-                                .px_3()
-                                .border_r_1()
-                                .border_color(chrome_border)
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .font_family(mono)
-                                .text_size(TYPE_HEADER)
-                                .text_color(chrome_muted)
-                                .child(
-                                    GridStatusDot::new(if active_slots > 0 {
-                                        accent
-                                    } else {
-                                        chrome_border
-                                    })
-                                    .size(6.0)
-                                    .round(false),
-                                )
-                                .child(if active_slots > 0 {
-                                    format!(
-                                        "Active {active_slots}/{} · {}",
-                                        self.queue.settings.max_concurrent_downloads,
-                                        view_model::format_speed(total_speed)
-                                    )
-                                } else {
-                                    format!("Idle · {total_count} queued")
-                                }),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .h(px(24.0))
+                            .rounded(control_radius)
+                            .border_1()
+                            .border_color(chrome_border)
+                            .bg(chrome_elevated)
+                            .overflow_hidden()
+                            .flex()
+                            .items_center()
+                            .child(
+                                GridCellButton::new("titlebar-command-palette")
+                                    .h_full()
+                                    .icon(IconName::Search)
+                                    .label("Ctrl+K")
+                                    .tooltip("Open Command Palette (Ctrl+K)")
+                                    .tone(GridTone::Chrome)
+                                    .rest_bg(Hsla::transparent_black())
+                                    .rest_fg(chrome_muted)
+                                    .border(CellBorder::None)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.command_palette_open = true;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
             )
+    }
+
+    fn execute_command_palette_action(
+        &mut self,
+        action: CommandPaletteAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            CommandPaletteAction::PasteUrlAndProbe => {
+                self.paste_and_probe_from_clipboard(window, cx);
+            }
+            CommandPaletteAction::PauseAll => {
+                self.pause_all(cx);
+            }
+            CommandPaletteAction::ResumeAll => {
+                self.resume_all(cx);
+            }
+            CommandPaletteAction::OpenSettings => {
+                self.open_settings_window(SettingsTab::General, cx);
+            }
+            CommandPaletteAction::SwitchTheme {
+                theme_id,
+                theme_name,
+            } => {
+                self.settings_theme_preview = None;
+                self.queue.settings.ui_theme = theme_id.clone();
+                let accent = self.queue.settings.ui_accent_override.clone();
+                self.last_applied_theme = Some((theme_id.clone(), accent.clone()));
+                sync_theme_and_backdrops(&theme_id, accent.as_deref(), cx);
+                self.run_command(
+                    EngineCommand::UpdateSettings(self.queue.settings.clone()),
+                    cx,
+                );
+                cx.push_toast(window, theme_switched_toast(&theme_name).into_toast_item());
+                cx.notify();
+            }
+            CommandPaletteAction::JumpToDownload { id, .. } => {
+                self.queue.select_single(id.clone());
+                self.load_segments_for(id, cx);
+                cx.notify();
+            }
+        }
+    }
+
+    fn render_command_palette(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let e_close = cx.entity().clone();
+        let e_confirm = cx.entity().clone();
+        render_command_palette(
+            &self.command_state,
+            self.command_palette_open,
+            self.queue.all_rows(),
+            &self.queue.settings.ui_theme,
+            move |_, cx| {
+                e_close.update(cx, |app, cx| {
+                    app.command_palette_open = false;
+                    cx.notify();
+                });
+            },
+            move |action, window, cx| {
+                e_confirm.update(cx, |app, cx| {
+                    app.command_palette_open = false;
+                    app.execute_command_palette_action(action, window, cx);
+                });
+            },
+        )
     }
 }
 

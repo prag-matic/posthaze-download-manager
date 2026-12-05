@@ -1,28 +1,15 @@
 //! Right-click context menu for download rows.
 
-use std::time::Duration;
+use std::sync::Arc;
 
-use chronophoto_ui::components::GridDropdownSurface;
-use chronophoto_ui::theme::ChronoAppExt;
-use chronophoto_ui::tokens::{RADIUS_BADGE, TYPE_BODY};
+use chronophoto_ui::components::menus::{PopupMenu, PopupMenuItem};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use posthaze_engine::{DownloadId, DownloadState};
 
 use crate::view_model::DownloadRowView;
 
 const MENU_WIDTH: f32 = 252.0;
-const MENU_ITEM_HEIGHT: f32 = 28.0;
-const MENU_EDGE_MARGIN: f32 = 8.0;
-
-/// Active right-click context menu anchored to a download row.
-#[derive(Debug, Clone)]
-pub(crate) struct ContextMenuState {
-    pub download_id: DownloadId,
-    pub anchor: Point<Pixels>,
-}
 
 /// Actions exposed in the download row context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,145 +179,138 @@ pub(crate) fn build_row_menu_items(row: &DownloadRowView) -> Vec<ContextMenuEntr
     items
 }
 
-/// Clamps the floating menu origin inside the current viewport bounds.
-pub(crate) fn clamp_menu_position(
-    anchor: Point<Pixels>,
-    viewport: Size<Pixels>,
-    menu_width: f32,
-    menu_height: f32,
-) -> Point<Pixels> {
-    let max_x = (f32::from(viewport.width) - menu_width - MENU_EDGE_MARGIN).max(MENU_EDGE_MARGIN);
-    let max_y = (f32::from(viewport.height) - menu_height - MENU_EDGE_MARGIN).max(MENU_EDGE_MARGIN);
-    Point {
-        x: px(f32::from(anchor.x).clamp(MENU_EDGE_MARGIN, max_x)),
-        y: px(f32::from(anchor.y).clamp(MENU_EDGE_MARGIN, max_y)),
-    }
+/// Structured context menu node supporting top-level entries and submenus for [`PopupMenu`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RowMenuNode {
+    Entry(ContextMenuEntry),
+    Submenu {
+        label: &'static str,
+        icon: IconName,
+        items: Vec<ContextMenuEntry>,
+    },
 }
 
-/// Renders the floating download row context menu and its click-away backdrop.
-pub(crate) fn render_context_menu<F1, F2>(
-    row: &DownloadRowView,
-    anchor: Point<Pixels>,
-    viewport: Size<Pixels>,
-    cx: &App,
-    on_close: F1,
-    on_action: F2,
-) -> AnyElement
-where
-    F1: Fn(&mut Window, &mut App) + Clone + 'static,
-    F2: Fn(DownloadId, ContextMenuAction, &mut Window, &mut App) + Clone + 'static,
-{
-    let palette = cx.chrono().palette;
-    let chrome_border = palette.chrome_border.hsla();
-    let chrome_text = palette.chrome_text.hsla();
-    let chrome_muted = palette.chrome_muted.hsla();
-    let danger_color = palette.danger.hsla();
-    let danger_surface = palette.danger_surface();
-    let surface_hover = palette.surface_hover.hsla();
+/// Builds the state-aware context menu tree with `File Tools` and `Delete` submenus.
+pub(crate) fn build_row_menu_tree(row: &DownloadRowView) -> Vec<RowMenuNode> {
+    let mut nodes = Vec::new();
+    let mut file_tools = Vec::new();
+    let mut delete_items = Vec::new();
 
-    let entries = build_row_menu_items(row);
-    let estimated_height = entries.iter().fold(10.0_f32, |acc, entry| {
-        acc + match entry {
-            ContextMenuEntry::Item { .. } => MENU_ITEM_HEIGHT,
-            ContextMenuEntry::Separator => 9.0,
+    for entry in build_row_menu_items(row) {
+        match entry {
+            ContextMenuEntry::Item {
+                action:
+                    ContextMenuAction::FileIntegrity
+                    | ContextMenuAction::RenameFile
+                    | ContextMenuAction::MoveTo,
+                ..
+            } => file_tools.push(entry),
+            ContextMenuEntry::Item {
+                action:
+                    ContextMenuAction::RemoveFromList
+                    | ContextMenuAction::DeleteFileAndEntry
+                    | ContextMenuAction::DeleteFilePermanently,
+                ..
+            } => delete_items.push(entry),
+            other => nodes.push(RowMenuNode::Entry(other)),
         }
-    });
-    let pos = clamp_menu_position(anchor, viewport, MENU_WIDTH, estimated_height);
-    let on_close_right = on_close.clone();
+    }
+
+    // Trim trailing separator before appending structured submenus.
+    while matches!(nodes.last(), Some(RowMenuNode::Entry(ContextMenuEntry::Separator))) {
+        nodes.pop();
+    }
+
+    if !file_tools.is_empty() {
+        nodes.push(RowMenuNode::Entry(ContextMenuEntry::Separator));
+        nodes.push(RowMenuNode::Submenu {
+            label: "File Tools",
+            icon: IconName::FolderOpen,
+            items: file_tools,
+        });
+    }
+
+    if !delete_items.is_empty() {
+        nodes.push(RowMenuNode::Entry(ContextMenuEntry::Separator));
+        nodes.push(RowMenuNode::Submenu {
+            label: "Delete",
+            icon: IconName::Trash,
+            items: delete_items,
+        });
+    }
+
+    nodes
+}
+
+fn append_menu_entries<F>(
+    mut menu: PopupMenu,
+    entries: &[ContextMenuEntry],
+    download_id: &DownloadId,
+    on_action: &Arc<F>,
+) -> PopupMenu
+where
+    F: Fn(DownloadId, ContextMenuAction, &mut Window, &mut App) + 'static,
+{
+    for entry in entries {
+        match entry {
+            ContextMenuEntry::Separator => {
+                menu = menu.separator();
+            }
+            ContextMenuEntry::Item {
+                action,
+                label,
+                icon,
+                enabled,
+                danger: _,
+            } => {
+                let id = download_id.clone();
+                let act = *action;
+                let cb = on_action.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(*label)
+                        .icon(*icon)
+                        .disabled(!*enabled)
+                        .on_click(move |_, window, cx| {
+                            cb(id.clone(), act, window, cx);
+                        }),
+                );
+            }
+        }
+    }
+    menu
+}
+
+/// Populates a `chronophoto-ui` [`PopupMenu`] from [`build_row_menu_tree`] with keyboard navigation and submenus.
+pub(crate) fn build_row_popup_menu<F>(
+    mut menu: PopupMenu,
+    row: &DownloadRowView,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    on_action: F,
+) -> PopupMenu
+where
+    F: Fn(DownloadId, ContextMenuAction, &mut Window, &mut App) + 'static,
+{
+    let on_action = Arc::new(on_action);
     let download_id = row.id.clone();
+    let tree = build_row_menu_tree(row);
 
-    div()
-        .id("context-menu-backdrop")
-        .absolute()
-        .inset_0()
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            on_close(window, cx);
-        })
-        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
-            on_close_right(window, cx);
-        })
-        .child(
-            div()
-                .absolute()
-                .left(pos.x)
-                .top(pos.y)
-                .w(px(MENU_WIDTH))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .child(
-                    GridDropdownSurface::new("context-menu-surface").child(
-                        div().py_1().children(entries.into_iter().enumerate().map(|(idx, entry)| {
-                            match entry {
-                                ContextMenuEntry::Separator => div()
-                                    .my_1()
-                                    .h(px(1.0))
-                                    .w_full()
-                                    .bg(chrome_border)
-                                    .into_any_element(),
-                                ContextMenuEntry::Item {
-                                    action,
-                                    label,
-                                    icon,
-                                    enabled,
-                                    danger,
-                                } => {
-                                    let text_color = if !enabled {
-                                        chrome_muted.opacity(0.45)
-                                    } else if danger {
-                                        danger_color
-                                    } else {
-                                        chrome_text
-                                    };
-                                    let icon_color = if !enabled {
-                                        chrome_muted.opacity(0.45)
-                                    } else if danger {
-                                        danger_color
-                                    } else {
-                                        chrome_muted
-                                    };
-                                    let id = download_id.clone();
-                                    let on_act = on_action.clone();
+    for node in tree {
+        match node {
+            RowMenuNode::Entry(entry) => {
+                menu = append_menu_entries(menu, &[entry], &download_id, &on_action);
+            }
+            RowMenuNode::Submenu { label, icon, items } => {
+                let id = download_id.clone();
+                let cb = on_action.clone();
+                menu = menu.submenu_with_icon(Some(icon.into()), label, window, cx, move |sub, _, _| {
+                    append_menu_entries(sub, &items, &id, &cb)
+                });
+            }
+        }
+    }
 
-                                    div()
-                                        .id(SharedString::from(format!("ctx-item-{idx}")))
-                                        .h(px(MENU_ITEM_HEIGHT))
-                                        .px_2p5()
-                                        .mx_1()
-                                        .rounded(RADIUS_BADGE)
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .text_size(TYPE_BODY)
-                                        .line_height(px(18.0))
-                                        .text_color(text_color)
-                                        .when(enabled, |el| {
-                                            el.cursor_pointer()
-                                                .hover(move |s| {
-                                                    s.bg(if danger {
-                                                        danger_surface
-                                                    } else {
-                                                        surface_hover
-                                                    })
-                                                })
-                                                .on_click(move |_, window, cx| {
-                                                    on_act(id.clone(), action, window, cx);
-                                                })
-                                        })
-                                        .child(Icon::new(icon).size(px(13.0)).text_color(icon_color))
-                                        .child(label)
-                                        .into_any_element()
-                                }
-                            }
-                        })),
-                    ),
-                )
-                .with_animation(
-                    "context-menu-enter",
-                    Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-                    |el, delta| el.mt(px((1.0 - delta) * 4.0)).opacity(0.7 + 0.3 * delta),
-                ),
-        )
-        .into_any_element()
+    menu.min_w(px(MENU_WIDTH))
 }
 
 #[cfg(test)]
@@ -458,20 +438,24 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn clamp_menu_position_keeps_menu_inside_viewport() {
-        let clamped = clamp_menu_position(
-            Point {
-                x: px(1390.0),
-                y: px(880.0),
-            },
-            Size {
-                width: px(1440.0),
-                height: px(900.0),
-            },
-            224.0,
-            260.0,
-        );
-        assert_eq!(f32::from(clamped.x), 1440.0 - 224.0 - 8.0);
-        assert_eq!(f32::from(clamped.y), 900.0 - 260.0 - 8.0);
+    fn row_menu_tree_includes_file_and_delete_submenus_for_completed_row() {
+        let row = sample_row(DownloadState::Completed, true, false);
+        let tree = build_row_menu_tree(&row);
+        assert!(tree.iter().any(|node| matches!(
+            node,
+            RowMenuNode::Submenu { label: "File Tools", items, .. }
+            if items.iter().any(|e| matches!(
+                e,
+                ContextMenuEntry::Item { action: ContextMenuAction::FileIntegrity, enabled: true, .. }
+            ))
+        )));
+        assert!(tree.iter().any(|node| matches!(
+            node,
+            RowMenuNode::Submenu { label: "Delete", items, .. }
+            if items.iter().any(|e| matches!(
+                e,
+                ContextMenuEntry::Item { action: ContextMenuAction::DeleteFilePermanently, danger: true, .. }
+            ))
+        )));
     }
 }
