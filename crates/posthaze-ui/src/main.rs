@@ -2393,6 +2393,7 @@ impl Render for PosthazeApp {
                             format!("{:.0} px", self.sidebar_width)
                         };
                         SplitSash::new("sidebar-resize", SashAxis::Vertical)
+                            .mx(px(-3.0))
                             .active(resizing_sidebar)
                             .snapped(is_snapped)
                             .detent_flash(detent_flash)
