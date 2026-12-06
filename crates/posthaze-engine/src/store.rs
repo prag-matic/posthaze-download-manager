@@ -940,7 +940,7 @@ impl DownloadStore {
                     auto_check_updates, default_workflow, browser_capture_workflow,
                     manual_add_workflow, auto_workflow_start_paused,
                     auto_workflow_focus_main_window, auto_workflow_select_row,
-                    auto_workflow_open_inspector
+                    auto_workflow_open_inspector, progress_window_close_on_complete
              FROM settings WHERE id = 1",
         )
         .fetch_one(&self.pool)
@@ -1025,6 +1025,8 @@ impl DownloadStore {
         let auto_workflow_select_row = row.try_get::<i64, _>("auto_workflow_select_row")? != 0;
         let auto_workflow_open_inspector =
             row.try_get::<i64, _>("auto_workflow_open_inspector")? != 0;
+        let progress_window_close_on_complete =
+            row.try_get::<i64, _>("progress_window_close_on_complete")? != 0;
 
         Ok(Settings {
             default_output_dir: PathBuf::from(dir_str),
@@ -1072,6 +1074,7 @@ impl DownloadStore {
             auto_workflow_focus_main_window,
             auto_workflow_select_row,
             auto_workflow_open_inspector,
+            progress_window_close_on_complete,
         })
     }
 
@@ -1123,7 +1126,8 @@ impl DownloadStore {
                  auto_workflow_start_paused = ?,
                  auto_workflow_focus_main_window = ?,
                  auto_workflow_select_row = ?,
-                 auto_workflow_open_inspector = ?
+                 auto_workflow_open_inspector = ?,
+                 progress_window_close_on_complete = ?
              WHERE id = 1",
         )
         .bind(settings.default_output_dir.to_string_lossy().into_owned())
@@ -1175,6 +1179,7 @@ impl DownloadStore {
         .bind(i64::from(settings.auto_workflow_focus_main_window))
         .bind(i64::from(settings.auto_workflow_select_row))
         .bind(i64::from(settings.auto_workflow_open_inspector))
+        .bind(i64::from(settings.progress_window_close_on_complete))
         .execute(&self.pool)
         .await?;
         Ok(())

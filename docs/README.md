@@ -32,6 +32,7 @@ Documentation is a first-class part of Posthaze Download Manager.
 - [Comprehensive Settings, Custom Headers & Context Menu](settings-and-context-menu.md)
 - [Table-Grid Cell UI System & Interface Customization](table-grid-ui-and-customization.md)
 - [Independent Pre-Flight Window, Folder Picker & Extension Lock](preflight-window-and-pickers.md)
+- [Download Workflows & IDM-Style Progress Window](download-workflows.md)
 - [Release Packaging & Portable Mode](release-packaging-and-portable-mode.md)
 - [Creating Themes for Posthaze (Opaque & Windows 11 Mica)](creating-themes.md)
 
