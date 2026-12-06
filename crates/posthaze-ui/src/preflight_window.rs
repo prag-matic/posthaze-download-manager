@@ -200,7 +200,7 @@ impl PreflightWindow {
                 .and_then(|n| n.to_str())
                 .filter(|s| !s.trim().is_empty())
                 .map(ToString::to_string)
-                .unwrap_or_else(|| fallback_filename_from_url_str(&url));
+                .unwrap_or_else(|| crate::workflow::fallback_filename_from_url_str(&url));
             let disambiguated_output_path = resolve_target_path(
                 &this.settings.default_output_dir,
                 &suggested_filename,
@@ -1303,14 +1303,4 @@ impl Render for PreflightWindow {
             .child(card)
             .when_some(overwrite_overlay, |el, overlay| el.child(overlay))
     }
-}
-
-fn fallback_filename_from_url_str(raw_url: &str) -> String {
-    raw_url
-        .split('?')
-        .next()
-        .and_then(|path| path.rsplit('/').next())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("download.bin")
-        .to_string()
 }

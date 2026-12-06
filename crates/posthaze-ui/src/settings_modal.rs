@@ -145,6 +145,10 @@ pub(crate) struct SettingsDraft {
     pub default_workflow: DownloadWorkflow,
     pub browser_capture_workflow: Option<DownloadWorkflow>,
     pub manual_add_workflow: Option<DownloadWorkflow>,
+    pub auto_workflow_start_paused: bool,
+    pub auto_workflow_focus_main_window: bool,
+    pub auto_workflow_select_row: bool,
+    pub auto_workflow_open_inspector: bool,
 }
 
 impl SettingsDraft {
@@ -190,6 +194,10 @@ impl SettingsDraft {
             default_workflow: settings.default_workflow,
             browser_capture_workflow: settings.browser_capture_workflow,
             manual_add_workflow: settings.manual_add_workflow,
+            auto_workflow_start_paused: settings.auto_workflow_start_paused,
+            auto_workflow_focus_main_window: settings.auto_workflow_focus_main_window,
+            auto_workflow_select_row: settings.auto_workflow_select_row,
+            auto_workflow_open_inspector: settings.auto_workflow_open_inspector,
         }
     }
 
@@ -277,6 +285,10 @@ impl SettingsDraft {
             default_workflow: self.default_workflow,
             browser_capture_workflow: self.browser_capture_workflow,
             manual_add_workflow: self.manual_add_workflow,
+            auto_workflow_start_paused: self.auto_workflow_start_paused,
+            auto_workflow_focus_main_window: self.auto_workflow_focus_main_window,
+            auto_workflow_select_row: self.auto_workflow_select_row,
+            auto_workflow_open_inspector: self.auto_workflow_open_inspector,
         };
         settings.validate().map_err(|e| e.to_string())?;
         Ok(settings)
@@ -620,6 +632,19 @@ impl SettingsModalState {
                 self.draft.browser_capture_workflow = wf;
             }
             SettingsAction::SetManualAddWorkflow(wf) => self.draft.manual_add_workflow = wf,
+            SettingsAction::ToggleAutoWorkflowStartPaused => {
+                self.draft.auto_workflow_start_paused = !self.draft.auto_workflow_start_paused;
+            }
+            SettingsAction::ToggleAutoWorkflowFocusMainWindow => {
+                self.draft.auto_workflow_focus_main_window =
+                    !self.draft.auto_workflow_focus_main_window;
+            }
+            SettingsAction::ToggleAutoWorkflowSelectRow => {
+                self.draft.auto_workflow_select_row = !self.draft.auto_workflow_select_row;
+            }
+            SettingsAction::ToggleAutoWorkflowOpenInspector => {
+                self.draft.auto_workflow_open_inspector = !self.draft.auto_workflow_open_inspector;
+            }
             SettingsAction::SetZoom(zoom) => self.draft.ui_zoom_percent = zoom,
             SettingsAction::ToggleSyncOnComplete => {
                 self.draft.sync_on_complete = !self.draft.sync_on_complete;
@@ -928,6 +953,10 @@ pub(crate) enum SettingsAction {
     SetDefaultWorkflow(DownloadWorkflow),
     SetBrowserCaptureWorkflow(Option<DownloadWorkflow>),
     SetManualAddWorkflow(Option<DownloadWorkflow>),
+    ToggleAutoWorkflowStartPaused,
+    ToggleAutoWorkflowFocusMainWindow,
+    ToggleAutoWorkflowSelectRow,
+    ToggleAutoWorkflowOpenInspector,
     SetZoom(u16),
     SetTheme(String),
     ToggleSyncOnComplete,
@@ -1844,6 +1873,42 @@ where
                             })
                     },
                     cx,
+                ),
+                toggle_row(
+                    "wf-auto-start-paused",
+                    "Auto-Start: Enqueue Paused",
+                    "Add Auto-Start downloads in Paused state instead of starting immediately.",
+                    state.draft.auto_workflow_start_paused,
+                    SettingsAction::ToggleAutoWorkflowStartPaused,
+                    cx,
+                    on_action.clone(),
+                ),
+                toggle_row(
+                    "wf-auto-focus-window",
+                    "Auto-Start: Focus Main Window",
+                    "Restore and bring the main window forward when an Auto-Start download is added.",
+                    state.draft.auto_workflow_focus_main_window,
+                    SettingsAction::ToggleAutoWorkflowFocusMainWindow,
+                    cx,
+                    on_action.clone(),
+                ),
+                toggle_row(
+                    "wf-auto-select-row",
+                    "Auto-Start: Select Added Row",
+                    "Automatically select the newly added download row in the queue table.",
+                    state.draft.auto_workflow_select_row,
+                    SettingsAction::ToggleAutoWorkflowSelectRow,
+                    cx,
+                    on_action.clone(),
+                ),
+                toggle_row(
+                    "wf-auto-open-inspector",
+                    "Auto-Start: Expand Inspector",
+                    "Expand the bottom byte-map inspector when an Auto-Start download is added.",
+                    state.draft.auto_workflow_open_inspector,
+                    SettingsAction::ToggleAutoWorkflowOpenInspector,
+                    cx,
+                    on_action.clone(),
                 ),
             ],
             cx,
@@ -3354,10 +3419,18 @@ mod tests {
         assert_eq!(draft.default_workflow, DownloadWorkflow::Preflight);
         assert_eq!(draft.browser_capture_workflow, None);
         assert_eq!(draft.manual_add_workflow, None);
+        assert!(!draft.auto_workflow_start_paused);
+        assert!(!draft.auto_workflow_focus_main_window);
+        assert!(draft.auto_workflow_select_row);
+        assert!(!draft.auto_workflow_open_inspector);
 
         draft.default_workflow = DownloadWorkflow::AutoStart;
         draft.browser_capture_workflow = Some(DownloadWorkflow::ProgressWindow);
         draft.manual_add_workflow = Some(DownloadWorkflow::Preflight);
+        draft.auto_workflow_start_paused = true;
+        draft.auto_workflow_focus_main_window = true;
+        draft.auto_workflow_select_row = false;
+        draft.auto_workflow_open_inspector = true;
         let parsed = draft.into_settings().expect("valid workflow draft");
         assert_eq!(parsed.default_workflow, DownloadWorkflow::AutoStart);
         assert_eq!(
@@ -3368,6 +3441,10 @@ mod tests {
             parsed.manual_add_workflow,
             Some(DownloadWorkflow::Preflight)
         );
+        assert!(parsed.auto_workflow_start_paused);
+        assert!(parsed.auto_workflow_focus_main_window);
+        assert!(!parsed.auto_workflow_select_row);
+        assert!(parsed.auto_workflow_open_inspector);
 
         for wf in DOWNLOAD_WORKFLOWS {
             let idx = preset_to_index(&DOWNLOAD_WORKFLOWS, &wf).expect("workflow preset index");
