@@ -918,6 +918,8 @@ pub struct Settings {
     pub auto_workflow_select_row: bool,
     /// Whether `DownloadWorkflow::AutoStart` expands the bottom byte-map inspector when a `Download` is added.
     pub auto_workflow_open_inspector: bool,
+    /// Default checked state for *Close window when done* in newly opened `DownloadProgressWindow`s.
+    pub progress_window_close_on_complete: bool,
 }
 
 impl Default for Settings {
@@ -968,6 +970,7 @@ impl Default for Settings {
             auto_workflow_focus_main_window: false,
             auto_workflow_select_row: true,
             auto_workflow_open_inspector: false,
+            progress_window_close_on_complete: false,
         }
     }
 }

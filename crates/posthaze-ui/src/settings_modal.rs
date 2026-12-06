@@ -149,6 +149,7 @@ pub(crate) struct SettingsDraft {
     pub auto_workflow_focus_main_window: bool,
     pub auto_workflow_select_row: bool,
     pub auto_workflow_open_inspector: bool,
+    pub progress_window_close_on_complete: bool,
 }
 
 impl SettingsDraft {
@@ -198,6 +199,7 @@ impl SettingsDraft {
             auto_workflow_focus_main_window: settings.auto_workflow_focus_main_window,
             auto_workflow_select_row: settings.auto_workflow_select_row,
             auto_workflow_open_inspector: settings.auto_workflow_open_inspector,
+            progress_window_close_on_complete: settings.progress_window_close_on_complete,
         }
     }
 
@@ -289,6 +291,7 @@ impl SettingsDraft {
             auto_workflow_focus_main_window: self.auto_workflow_focus_main_window,
             auto_workflow_select_row: self.auto_workflow_select_row,
             auto_workflow_open_inspector: self.auto_workflow_open_inspector,
+            progress_window_close_on_complete: self.progress_window_close_on_complete,
         };
         settings.validate().map_err(|e| e.to_string())?;
         Ok(settings)
@@ -645,6 +648,10 @@ impl SettingsModalState {
             SettingsAction::ToggleAutoWorkflowOpenInspector => {
                 self.draft.auto_workflow_open_inspector = !self.draft.auto_workflow_open_inspector;
             }
+            SettingsAction::ToggleProgressWindowCloseOnComplete => {
+                self.draft.progress_window_close_on_complete =
+                    !self.draft.progress_window_close_on_complete;
+            }
             SettingsAction::SetZoom(zoom) => self.draft.ui_zoom_percent = zoom,
             SettingsAction::ToggleSyncOnComplete => {
                 self.draft.sync_on_complete = !self.draft.sync_on_complete;
@@ -957,6 +964,7 @@ pub(crate) enum SettingsAction {
     ToggleAutoWorkflowFocusMainWindow,
     ToggleAutoWorkflowSelectRow,
     ToggleAutoWorkflowOpenInspector,
+    ToggleProgressWindowCloseOnComplete,
     SetZoom(u16),
     SetTheme(String),
     ToggleSyncOnComplete,
@@ -1907,6 +1915,15 @@ where
                     "Expand the bottom byte-map inspector when an Auto-Start download is added.",
                     state.draft.auto_workflow_open_inspector,
                     SettingsAction::ToggleAutoWorkflowOpenInspector,
+                    cx,
+                    on_action.clone(),
+                ),
+                toggle_row(
+                    "wf-pw-close-on-complete",
+                    "Progress Window: Close on Complete",
+                    "Default 'Close window when done' to checked in newly opened Download Progress Windows.",
+                    state.draft.progress_window_close_on_complete,
+                    SettingsAction::ToggleProgressWindowCloseOnComplete,
                     cx,
                     on_action.clone(),
                 ),
@@ -3423,6 +3440,7 @@ mod tests {
         assert!(!draft.auto_workflow_focus_main_window);
         assert!(draft.auto_workflow_select_row);
         assert!(!draft.auto_workflow_open_inspector);
+        assert!(!draft.progress_window_close_on_complete);
 
         draft.default_workflow = DownloadWorkflow::AutoStart;
         draft.browser_capture_workflow = Some(DownloadWorkflow::ProgressWindow);
@@ -3431,6 +3449,7 @@ mod tests {
         draft.auto_workflow_focus_main_window = true;
         draft.auto_workflow_select_row = false;
         draft.auto_workflow_open_inspector = true;
+        draft.progress_window_close_on_complete = true;
         let parsed = draft.into_settings().expect("valid workflow draft");
         assert_eq!(parsed.default_workflow, DownloadWorkflow::AutoStart);
         assert_eq!(
@@ -3445,6 +3464,7 @@ mod tests {
         assert!(parsed.auto_workflow_focus_main_window);
         assert!(!parsed.auto_workflow_select_row);
         assert!(parsed.auto_workflow_open_inspector);
+        assert!(parsed.progress_window_close_on_complete);
 
         for wf in DOWNLOAD_WORKFLOWS {
             let idx = preset_to_index(&DOWNLOAD_WORKFLOWS, &wf).expect("workflow preset index");
