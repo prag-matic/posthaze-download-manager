@@ -18,6 +18,7 @@ mod motion;
 mod notifications;
 mod platform_hooks;
 mod preflight_window;
+mod progress_window;
 mod settings_modal;
 mod settings_window;
 mod sidebar;
@@ -75,6 +76,9 @@ use crate::platform_hooks::{
 };
 use crate::add_url_window::{AddUrlWindow, AddUrlWindowHandle};
 use crate::preflight_window::PreflightWindow;
+use crate::progress_window::{
+    DownloadProgressWindow, ProgressWindowHandle, ProgressWindowRegistry, RegistryLookup,
+};
 use crate::settings_modal::SettingsTab;
 use crate::settings_window::{SettingsWindow, SettingsWindowHandle};
 use crate::updater::UpdateState;
@@ -197,6 +201,7 @@ pub(crate) struct PosthazeApp {
     status_banner: Option<String>,
     add_url_window: Option<AddUrlWindowHandle>,
     settings_window: Option<SettingsWindowHandle>,
+    progress_windows: ProgressWindowRegistry<ProgressWindowHandle>,
     settings_theme_preview: Option<(String, Option<String>)>,
     confirm_modal: Option<ConfirmAction>,
     file_op_modal: Option<FileOpModalState>,
@@ -295,6 +300,7 @@ impl PosthazeApp {
             status_banner: None,
             add_url_window: None,
             settings_window: None,
+            progress_windows: ProgressWindowRegistry::default(),
             settings_theme_preview: None,
             confirm_modal: None,
             file_op_modal: None,
@@ -665,7 +671,8 @@ impl PosthazeApp {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok((id, segs))) = rx.await {
                 let _ = this.update(cx, |app, cx| {
-                    app.queue.insert_persisted_segments(id, segs);
+                    app.queue.insert_persisted_segments(id.clone(), segs);
+                    app.notify_progress_window(&id, cx);
                     if !app.window_hidden {
                         cx.notify();
                     }
@@ -836,14 +843,16 @@ impl PosthazeApp {
                     Ok(EngineEvent::ProgressUpdated { id, snapshot }) => {
                         let _ = this.update(cx, |app, cx| {
                             if app.window_hidden {
-                                app.queue.on_progress_updated(id, snapshot);
+                                app.queue.on_progress_updated(id.clone(), snapshot);
+                                app.notify_progress_window(&id, cx);
                                 return;
                             }
                             let now = Instant::now();
                             if app.motion.on_progress(&id, &snapshot, now) {
                                 app.ensure_motion_loop(cx);
                             }
-                            app.queue.on_progress_updated(id, snapshot);
+                            app.queue.on_progress_updated(id.clone(), snapshot);
+                            app.notify_progress_window(&id, cx);
                             if !app.motion_loop_running
                                 && now.duration_since(app.last_progress_notify)
                                     >= Duration::from_millis(33)
@@ -891,13 +900,14 @@ impl PosthazeApp {
                             };
                             let effects = app.queue.on_engine_event(
                                 EngineEvent::StateChanged {
-                                    id,
+                                    id: id.clone(),
                                     state,
                                     error,
                                     failure_kind,
                                 },
                                 win_active,
                             );
+                            app.notify_progress_window(&id, cx);
                             app.sync_eco_qos();
                             app.execute_ui_effects(effects, cx);
                         });
@@ -917,6 +927,7 @@ impl PosthazeApp {
                                 });
                             }
                             let effects = app.queue.on_engine_event(event, false);
+                            app.notify_all_progress_windows(cx);
                             app.execute_ui_effects(effects, cx);
                             if !app.window_hidden {
                                 cx.notify();
@@ -1094,9 +1105,8 @@ impl PosthazeApp {
 
         match route {
             WorkflowRoute::Preflight {
-                open_progress_window_on_start: _,
+                open_progress_window_on_start,
             } => {
-                // `ProgressWindow` transition wiring lands in Ticket 03.
                 PreflightWindow::open(
                     bridge,
                     settings,
@@ -1104,6 +1114,7 @@ impl PosthazeApp {
                     url,
                     headers,
                     hints,
+                    open_progress_window_on_start,
                     main_window,
                     main_app,
                     cascade_idx,
@@ -1113,6 +1124,51 @@ impl PosthazeApp {
             WorkflowRoute::AutoStart => {
                 self.dispatch_auto_start_workflow(url, headers, hints, main_window, cx);
             }
+        }
+    }
+
+    pub(crate) fn open_progress_window(&mut self, id: DownloadId, cx: &mut Context<Self>) {
+        if let RegistryLookup::Existing(handle) = self.progress_windows.begin_open(&id) {
+            let activated = handle
+                .window
+                .update(cx, |_, window, _| {
+                    window.activate_window();
+                })
+                .is_ok();
+            if activated {
+                return;
+            }
+            self.progress_windows.remove(&id);
+        }
+
+        let RegistryLookup::New { cascade_idx } = self.progress_windows.begin_open(&id) else {
+            return;
+        };
+        self.load_segments_for(id.clone(), cx);
+        if let Some(handle) =
+            DownloadProgressWindow::open(id.clone(), cascade_idx, cx.entity().downgrade(), cx)
+        {
+            self.progress_windows.insert(id, handle);
+        }
+    }
+
+    pub(crate) fn remove_progress_window(&mut self, id: &DownloadId) {
+        self.progress_windows.remove(id);
+    }
+
+    fn notify_progress_window(&self, id: &DownloadId, cx: &mut App) {
+        if let Some(handle) = self.progress_windows.get(id) {
+            let _ = handle.entity.update(cx, |_, cx| {
+                cx.notify();
+            });
+        }
+    }
+
+    fn notify_all_progress_windows(&self, cx: &mut App) {
+        for (_, handle) in self.progress_windows.iter() {
+            let _ = handle.entity.update(cx, |_, cx| {
+                cx.notify();
+            });
         }
     }
 
@@ -1553,7 +1609,7 @@ impl PosthazeApp {
         self.push_in_app_toast(settings_saved_toast(), cx);
     }
 
-    fn pause_download(&mut self, id: DownloadId, cx: &mut Context<Self>) {
+    pub(crate) fn pause_download(&mut self, id: DownloadId, cx: &mut Context<Self>) {
         self.run_command(EngineCommand::Pause(id), cx);
     }
 
@@ -1561,7 +1617,7 @@ impl PosthazeApp {
         self.run_command(EngineCommand::Resume(id), cx);
     }
 
-    fn cancel_download(&mut self, id: DownloadId, cx: &mut Context<Self>) {
+    pub(crate) fn cancel_download(&mut self, id: DownloadId, cx: &mut Context<Self>) {
         self.run_command(EngineCommand::Cancel(id), cx);
     }
 
@@ -1801,7 +1857,7 @@ impl PosthazeApp {
             .collect()
     }
 
-    fn open_downloaded_file(&mut self, output_path: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub(crate) fn open_downloaded_file(&mut self, output_path: Option<PathBuf>, cx: &mut Context<Self>) {
         let Some(path) = output_path else {
             self.status_banner = Some("No output path recorded for this download.".to_string());
             cx.notify();
@@ -1836,6 +1892,9 @@ impl PosthazeApp {
                     cx.write_to_clipboard(ClipboardItem::new_string(url));
                 }
                 cx.notify();
+            }
+            ContextMenuAction::OpenDownloadWindow => {
+                self.open_progress_window(id, cx);
             }
             ContextMenuAction::InspectByteMap => {
                 self.queue.selected_id = Some(id.clone());
@@ -2053,7 +2112,7 @@ impl PosthazeApp {
         }
     }
 
-    fn open_download_folder(&mut self, output_path: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub(crate) fn open_download_folder(&mut self, output_path: Option<PathBuf>, cx: &mut Context<Self>) {
         let Some(path) = output_path else {
             self.status_banner = Some("No output path recorded for this download.".to_string());
             cx.notify();

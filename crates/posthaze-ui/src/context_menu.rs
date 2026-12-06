@@ -21,6 +21,7 @@ pub(crate) enum ContextMenuAction {
     OpenFile,
     ShowInFolder,
     CopyUrl,
+    OpenDownloadWindow,
     InspectByteMap,
     FileIntegrity,
     RenameFile,
@@ -118,6 +119,13 @@ pub(crate) fn build_row_menu_items(row: &DownloadRowView) -> Vec<ContextMenuEntr
         action: ContextMenuAction::CopyUrl,
         label: "Copy URL",
         icon: IconName::Copy,
+        enabled: true,
+        danger: false,
+    });
+    items.push(ContextMenuEntry::Item {
+        action: ContextMenuAction::OpenDownloadWindow,
+        label: "Open Download Window",
+        icon: IconName::ArrowUpRight,
         enabled: true,
         danger: false,
     });

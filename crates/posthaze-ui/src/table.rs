@@ -844,13 +844,13 @@ impl PosthazeApp {
         let inflight_pct = (total_pct - cp_pct).max(0.0);
 
         let id_select = row.id.clone();
+        let id_dbl = row.id.clone();
         let id_pause = row.id.clone();
         let id_resume = row.id.clone();
         let id_cancel = row.id.clone();
         let id_delete = row.id.clone();
         let filename_del = row.filename.clone();
         let output_path = row.output_path.clone();
-        let open_path = row.output_path.clone();
         let row_state = row.state;
         let row_for_menu = row.clone();
         let entity_for_menu = cx.entity().clone();
@@ -936,9 +936,7 @@ impl PosthazeApp {
                 cx.notify();
             }))
             .on_double_click(cx.listener(move |app, _, _, cx| {
-                if row_state == DownloadState::Completed {
-                    app.open_downloaded_file(open_path.clone(), cx);
-                }
+                app.open_progress_window(id_dbl.clone(), cx);
             }))
             .on_mouse_down(
                 MouseButton::Right,

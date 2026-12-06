@@ -684,7 +684,7 @@ fn render_telemetry_tab(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_speed_oscilloscope(
+pub(crate) fn paint_speed_oscilloscope(
     bounds: Bounds<Pixels>,
     samples: &[u64],
     avg_series: &[u64],
@@ -827,7 +827,8 @@ fn compact_stat_row(
         )
 }
 
-fn render_byte_map_ruler(
+pub(crate) fn render_byte_map_ruler(
+    track_id: &'static str,
     row: &DownloadRowView,
     segments: &[SegmentProgress],
     motion: RowMotionSample,
@@ -896,7 +897,7 @@ fn render_byte_map_ruler(
                 ),
         )
         .child(
-            GridProgressTrack::new("inspector-progress")
+            GridProgressTrack::new(track_id)
                 .height(px(18.0))
                 .border_color(if motion.completion_flash > 0.05 {
                     bar_colors
@@ -1015,7 +1016,14 @@ fn render_segments_tab(
     let success = palette.success.hsla();
     let accent = palette.accent.hsla();
 
-    let ruler = render_byte_map_ruler(row, segments, motion, palette, mono.clone());
+    let ruler = render_byte_map_ruler(
+        "inspector-progress",
+        row,
+        segments,
+        motion,
+        palette,
+        mono.clone(),
+    );
 
     let body = if segments.is_empty() {
         div()
