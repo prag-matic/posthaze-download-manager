@@ -27,7 +27,8 @@ const DOWNLOAD_SELECT_COLUMNS: &str = "
     id, url, final_url, output_dir, output_path, part_path, state,
     content_length, supports_ranges, etag, last_modified,
     max_workers, sync_on_complete, request_headers, bytes_downloaded,
-    error_message, created_at, updated_at, category_id, speed_telemetry
+    error_message, created_at, updated_at, category_id, speed_telemetry,
+    speed_limit_kib
 ";
 
 /// Runs embedded SQLite migrations, reconciling line-ending checksum mismatches on existing
@@ -92,6 +93,8 @@ pub struct DownloadRecord {
     pub category_id: Option<String>,
     /// Persisted throughput curve and peak/average speed telemetry, if recorded.
     pub speed_telemetry: Option<PersistedSpeedTelemetry>,
+    /// Per-`Download` bandwidth limit in KiB/s (`0` = unlimited).
+    pub speed_limit_kib: u64,
 }
 
 impl DownloadRecord {
@@ -210,8 +213,9 @@ impl DownloadStore {
         sqlx::query(
             "INSERT INTO downloads (
                 id, url, output_dir, output_path, state, max_workers, sync_on_complete,
-                request_headers, bytes_downloaded, created_at, updated_at, category_id
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+                request_headers, bytes_downloaded, created_at, updated_at, category_id,
+                speed_limit_kib
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)",
         )
         .bind(id.as_str())
         .bind(&request.url)
@@ -224,9 +228,27 @@ impl DownloadStore {
         .bind(now)
         .bind(now)
         .bind(request.category_id.as_deref())
+        .bind(request.speed_limit_kib as i64)
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Updates a `Download`'s persisted per-`Download` speed limit in KiB/s (`0` = unlimited).
+    pub(crate) async fn set_download_speed_limit(
+        &self,
+        id: &DownloadId,
+        limit_kib: u64,
+    ) -> Result<bool, EngineError> {
+        let res = sqlx::query(
+            "UPDATE downloads SET speed_limit_kib = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(limit_kib as i64)
+        .bind(unix_now())
+        .bind(id.as_str())
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
     }
 
     /// Updates a `Download`'s state and `updated_at` timestamp.
@@ -1542,6 +1564,10 @@ fn row_to_record(row: SqliteRow) -> Result<DownloadRecord, EngineError> {
         speed_telemetry: row
             .try_get::<Option<String>, _>("speed_telemetry")?
             .and_then(|raw| PersistedSpeedTelemetry::decode(&raw)),
+        speed_limit_kib: u64::try_from(
+            row.try_get::<i64, _>("speed_limit_kib").unwrap_or(0),
+        )
+        .unwrap_or(0),
     })
 }
 

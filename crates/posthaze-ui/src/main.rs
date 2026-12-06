@@ -1621,6 +1621,15 @@ impl PosthazeApp {
         self.run_command(EngineCommand::Cancel(id), cx);
     }
 
+    pub(crate) fn set_download_speed_limit(
+        &mut self,
+        id: DownloadId,
+        limit_kib: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_command(EngineCommand::SetDownloadSpeedLimit { id, limit_kib }, cx);
+    }
+
     fn has_completed_disk_file(&self, id: &DownloadId) -> bool {
         self.queue.records.iter().any(|r| {
             &r.id == id && r.state == DownloadState::Completed && r.output_path.is_some()

@@ -17,7 +17,7 @@ use crate::model::{
 use crate::probe::{InitialStream, ProbeResult, probe_for_transfer_start, probe_url_with_headers};
 use crate::queue::QueueCoordinator;
 use crate::store::{DownloadRecord, DownloadStore};
-use crate::throttle::BandwidthLimiter;
+use crate::throttle::TransferLimiters;
 use crate::transfer::{
     ControlSignal, LiveSegments, MultiSegmentResult, execute_multi_segment,
     execute_multi_segment_from_checkpoints, execute_single_stream, plan_segments,
@@ -47,7 +47,7 @@ pub(crate) enum TransferMode {
 /// Dependencies required to admit and run a `Download` through the `Queue`.
 pub(crate) struct RunnerContext {
     pub client: reqwest::Client,
-    pub limiter: Arc<BandwidthLimiter>,
+    pub limiters: TransferLimiters,
     pub store: Option<DownloadStore>,
     pub active: Arc<Mutex<HashMap<DownloadId, ActiveControl>>>,
     pub queue: Arc<QueueCoordinator>,
@@ -66,7 +66,7 @@ pub(crate) enum TransferStrategy {
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_direct_download(
     client: reqwest::Client,
-    limiter: Arc<BandwidthLimiter>,
+    limiters: TransferLimiters,
     store: Option<DownloadStore>,
     event_tx: broadcast::Sender<EngineEvent>,
     set_file_time_from_server: Arc<AtomicBool>,
@@ -78,7 +78,7 @@ pub(crate) async fn run_direct_download(
     let sink = ProgressSink::new(id.clone(), progress_tx, event_tx);
     execute_download(
         client,
-        limiter,
+        limiters,
         store,
         set_file_time_from_server,
         id,
@@ -143,7 +143,7 @@ pub(crate) async fn spawn_queued_download(
             Ok(_slot) => {
                 let res = execute_download(
                     ctx.client,
-                    ctx.limiter,
+                    ctx.limiters,
                     ctx.store,
                     ctx.set_file_time_from_server,
                     task_id.clone(),
@@ -200,7 +200,7 @@ pub(crate) async fn spawn_queued_download(
 #[allow(clippy::too_many_arguments)]
 async fn execute_download(
     client: reqwest::Client,
-    limiter: Arc<BandwidthLimiter>,
+    limiters: TransferLimiters,
     store: Option<DownloadStore>,
     set_file_time_from_server: Arc<AtomicBool>,
     id: DownloadId,
@@ -510,7 +510,7 @@ async fn execute_download(
             &client,
             &probe.final_url,
             &headers,
-            Some(&limiter),
+            Some(&limiters),
             segments,
             max_workers,
             None,
@@ -528,7 +528,7 @@ async fn execute_download(
                     &client,
                     &probe.final_url,
                     &headers,
-                    Some(&limiter),
+                    Some(&limiters),
                     total_bytes,
                     max_workers,
                     initial_response,
@@ -574,7 +574,7 @@ async fn execute_download(
                             &client,
                             &probe.final_url,
                             &headers,
-                            Some(limiter.as_ref()),
+                            Some(&limiters),
                             probe.content_length,
                             None,
                             &writer,
@@ -597,7 +597,7 @@ async fn execute_download(
                 &client,
                 &probe.final_url,
                 &headers,
-                Some(limiter.as_ref()),
+                Some(&limiters),
                 probe.content_length,
                 initial_response,
                 &writer,
@@ -666,6 +666,7 @@ pub(crate) fn resolve_resume_mode(
             probe_via_get: false,
             preflight_probe: None,
             category_id: record.category_id,
+            speed_limit_kib: record.speed_limit_kib,
         }));
     }
 
@@ -1548,6 +1549,7 @@ mod tests {
             updated_at: 0,
             category_id: None,
             speed_telemetry: None,
+            speed_limit_kib: 0,
         }
     }
 
