@@ -9,7 +9,7 @@ use chronophoto_ui::platform::{
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::TYPE_MICRO;
 use gpui_kit::component::input::InputEvent;
-use gpui_kit::component::{Theme, TitleBar};
+use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use posthaze_engine::{DownloadCategory, Settings};
 
@@ -441,7 +441,6 @@ impl SettingsWindow {
         let chrono = cx.chrono();
         let palette = chrono.palette;
         let control_radius = chrono.tokens.radii.control;
-        let mono = Theme::global(cx).mono_font_family.clone();
 
         TitleBar::new()
             .h(px(40.0))
@@ -464,11 +463,10 @@ impl SettingsWindow {
                         .child(BrandPlate::new("POSTHAZE").logo_svg(BRAND_LOGO_SVG))
                         .child(
                             div()
-                                .font_family(mono)
                                 .text_size(TYPE_MICRO)
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(palette.chrome_muted.hsla())
-                                .child("SETTINGS"),
+                                .child("Settings"),
                         ),
                 ),
             )

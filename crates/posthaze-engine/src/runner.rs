@@ -11,7 +11,8 @@ use tokio::sync::{Mutex, broadcast, mpsc, watch};
 use crate::disk::check_disk_preflight;
 use crate::model::{
     DownloadId, DownloadOutcome, DownloadRequest, DownloadState, EngineError, EngineEvent,
-    FailureKind, PlannedSegment, ProgressSnapshot, SegmentCheckpoint, SegmentProgress,
+    FailureKind, PERSISTED_SPEED_SAMPLE_CAP, PersistedSpeedTelemetry, PlannedSegment,
+    ProgressSnapshot, SegmentCheckpoint, SegmentProgress,
 };
 use crate::probe::{InitialStream, ProbeResult, probe_for_transfer_start, probe_url_with_headers};
 use crate::queue::QueueCoordinator;
@@ -306,8 +307,17 @@ async fn execute_download(
         .await);
     }
 
-    let (final_path, part_path, max_workers, sync_on_complete, headers, initial_cp_map, initial_bytes, resume_segments) =
-        match mode {
+    let (
+        final_path,
+        part_path,
+        max_workers,
+        sync_on_complete,
+        headers,
+        initial_cp_map,
+        initial_bytes,
+        resume_segments,
+        initial_telemetry,
+    ) = match mode {
             TransferMode::Fresh(mut request) => {
                 if request.preflight_probe.is_none()
                     && request.output_path.is_none()
@@ -376,6 +386,7 @@ async fn execute_download(
                     HashMap::new(),
                     0,
                     None,
+                    None,
                 )
             }
             TransferMode::Resume { record, segments } => {
@@ -399,6 +410,7 @@ async fn execute_download(
                     initial_cp_map,
                     initial_bytes,
                     Some(segments),
+                    record.speed_telemetry,
                 )
             }
         };
@@ -477,6 +489,10 @@ async fn execute_download(
         0,
     ));
 
+    let telemetry_buf = Arc::new(std::sync::Mutex::new(SpeedTelemetryBuffer::from_persisted(
+        initial_telemetry,
+    )));
+
     let reporter = spawn_progress_reporter(
         sink.clone(),
         Arc::clone(&downloaded),
@@ -485,6 +501,7 @@ async fn execute_download(
         Arc::clone(&live_segments_slot),
         Arc::clone(&checkpointed_cursors),
         initial_bytes,
+        Arc::clone(&telemetry_buf),
     );
 
     let initial_response = initial_stream.map(|s| s.response);
@@ -539,6 +556,10 @@ async fn execute_download(
                                 .await
                         {
                             reporter.abort();
+                            let persisted_tel = telemetry_buf.lock().unwrap().to_persisted();
+                            if persisted_tel.is_some() {
+                                let _ = store.save_speed_telemetry(&id, persisted_tel.as_ref()).await;
+                            }
                             return Err(fail_download(
                                 &Some(store.clone()),
                                 &sink,
@@ -595,6 +616,13 @@ async fn execute_download(
     };
 
     reporter.abort();
+
+    if let Some(store) = &store {
+        let persisted_tel = telemetry_buf.lock().unwrap().to_persisted();
+        if persisted_tel.is_some() {
+            let _ = store.save_speed_telemetry(&id, persisted_tel.as_ref()).await;
+        }
+    }
 
     let out = finalize_transfer(
         &store,
@@ -1246,6 +1274,86 @@ async fn finalize_transfer(
     })
 }
 
+#[derive(Debug)]
+struct SpeedTelemetryBuffer {
+    peak_bytes_per_sec: u64,
+    sum_bytes_per_sec: u128,
+    sample_count: u64,
+    base_elapsed_secs: u64,
+    started_at: Instant,
+    samples: Vec<u64>,
+    last_recorded_at: Option<Instant>,
+}
+
+impl SpeedTelemetryBuffer {
+    fn from_persisted(persisted: Option<PersistedSpeedTelemetry>) -> Self {
+        let now = Instant::now();
+        let Some(p) = persisted else {
+            return Self {
+                peak_bytes_per_sec: 0,
+                sum_bytes_per_sec: 0,
+                sample_count: 0,
+                base_elapsed_secs: 0,
+                started_at: now,
+                samples: Vec::new(),
+                last_recorded_at: None,
+            };
+        };
+        let count = p.samples.len() as u64;
+        let sum = u128::from(p.avg_bytes_per_sec).saturating_mul(u128::from(count));
+        Self {
+            peak_bytes_per_sec: p.peak_bytes_per_sec,
+            sum_bytes_per_sec: sum,
+            sample_count: count,
+            base_elapsed_secs: p.active_elapsed_secs,
+            started_at: now,
+            samples: p.samples,
+            last_recorded_at: None,
+        }
+    }
+
+    fn record(&mut self, bytes_per_sec: u64, now: Instant) {
+        if bytes_per_sec > self.peak_bytes_per_sec {
+            self.peak_bytes_per_sec = bytes_per_sec;
+        }
+        let should_push = match self.last_recorded_at {
+            None => bytes_per_sec > 0,
+            Some(prev) => now.saturating_duration_since(prev) >= Duration::from_millis(250),
+        };
+        if should_push {
+            if self.samples.len() >= PERSISTED_SPEED_SAMPLE_CAP {
+                self.samples.remove(0);
+            }
+            self.samples.push(bytes_per_sec);
+            self.sum_bytes_per_sec = self
+                .sum_bytes_per_sec
+                .saturating_add(u128::from(bytes_per_sec));
+            self.sample_count = self.sample_count.saturating_add(1);
+            self.last_recorded_at = Some(now);
+        }
+    }
+
+    fn to_persisted(&self) -> Option<PersistedSpeedTelemetry> {
+        if self.peak_bytes_per_sec == 0 && self.samples.is_empty() {
+            return None;
+        }
+        let avg = if self.sample_count > 0 {
+            (self.sum_bytes_per_sec / u128::from(self.sample_count)) as u64
+        } else {
+            0
+        };
+        Some(PersistedSpeedTelemetry {
+            peak_bytes_per_sec: self.peak_bytes_per_sec,
+            avg_bytes_per_sec: avg,
+            active_elapsed_secs: self
+                .base_elapsed_secs
+                .saturating_add(self.started_at.elapsed().as_secs()),
+            samples: self.samples.clone(),
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn spawn_progress_reporter(
     sink: ProgressSink,
     downloaded: Arc<AtomicU64>,
@@ -1254,6 +1362,7 @@ fn spawn_progress_reporter(
     live_segments_slot: Arc<std::sync::Mutex<Option<LiveSegments>>>,
     checkpointed_cursors: Arc<std::sync::Mutex<HashMap<usize, u64>>>,
     initial_bytes: u64,
+    telemetry_buf: Arc<std::sync::Mutex<SpeedTelemetryBuffer>>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(PROGRESS_EMIT_INTERVAL);
@@ -1279,6 +1388,7 @@ fn spawn_progress_reporter(
                 last_sample_bytes = bytes;
             }
             let bytes_per_sec = ema_bps.round() as u64;
+            telemetry_buf.lock().unwrap().record(bytes_per_sec, now);
             let seg_count = {
                 let live_arc = live_segments_slot.lock().unwrap().clone();
                 live_arc
@@ -1437,6 +1547,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             category_id: None,
+            speed_telemetry: None,
         }
     }
 

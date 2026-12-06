@@ -1,7 +1,8 @@
 //! Pure view-model logic for filtering, sorting, FIFO rank calculation, and formatting.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use chronophoto_ui::motion::blend_hsla;
 use chronophoto_ui::palette::ThemePalette;
@@ -9,7 +10,8 @@ use gpui_kit::Hsla;
 use gpui_kit::assets::IconName;
 use posthaze_engine::{
     DownloadCategory, DownloadId, DownloadRecord, DownloadState, EngineEvent, FailureKind,
-    ProgressSnapshot, SegmentProgress, Settings, default_builtin_categories, resolve_category,
+    PersistedSpeedTelemetry, ProgressSnapshot, SegmentProgress, Settings,
+    default_builtin_categories, resolve_category,
 };
 
 use crate::bridge::EngineSnapshot;
@@ -275,6 +277,7 @@ pub struct DownloadRowView {
     pub is_resource_changed: bool,
     pub fifo_rank: Option<usize>,
     pub created_at: i64,
+    pub updated_at: i64,
     pub category_id: Option<String>,
 }
 
@@ -339,6 +342,7 @@ impl DownloadRowView {
             is_resource_changed,
             fifo_rank,
             created_at: record.created_at,
+            updated_at: record.updated_at,
             category_id: record.category_id.clone(),
         }
     }
@@ -509,6 +513,11 @@ pub fn format_eta(eta_secs: Option<u64>) -> String {
     let Some(secs) = eta_secs else {
         return "—".to_string();
     };
+    format_duration_hms(secs)
+}
+
+/// Formats a duration in seconds as `HH:MM:SS` (when ≥ 1h) or `MM:SS`.
+pub fn format_duration_hms(secs: u64) -> String {
     let hours = secs / 3600;
     let mins = (secs % 3600) / 60;
     let rem = secs % 60;
@@ -516,6 +525,199 @@ pub fn format_eta(eta_secs: Option<u64>) -> String {
         format!("{hours:02}:{mins:02}:{rem:02}")
     } else {
         format!("{mins:02}:{rem:02}")
+    }
+}
+
+/// Formats a Unix timestamp (seconds) as `YYYY-MM-DD HH:MM:SS` in local time.
+///
+/// Returns `"—"` when `unix_secs <= 0`.
+pub fn format_unix_timestamp_local(unix_secs: i64) -> String {
+    if unix_secs <= 0 {
+        return "—".to_string();
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+        use windows::Win32::System::Time::{
+            FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime,
+        };
+        const WINDOWS_TICK: i64 = 10_000_000;
+        const SEC_TO_UNIX_EPOCH: i64 = 11_644_473_600;
+        if let Some(ticks) = unix_secs
+            .checked_add(SEC_TO_UNIX_EPOCH)
+            .and_then(|s| s.checked_mul(WINDOWS_TICK))
+            && ticks >= 0
+        {
+            let ticks_u64 = ticks as u64;
+            let ft = FILETIME {
+                dwLowDateTime: (ticks_u64 & 0xFFFF_FFFF) as u32,
+                dwHighDateTime: (ticks_u64 >> 32) as u32,
+            };
+            let mut utc_st = SYSTEMTIME::default();
+            let mut local_st = SYSTEMTIME::default();
+            // SAFETY: Win32 FILETIME/SYSTEMTIME pointers are valid stack structs.
+            unsafe {
+                if FileTimeToSystemTime(&ft, &mut utc_st).is_ok()
+                    && SystemTimeToTzSpecificLocalTime(None, &utc_st, &mut local_st).is_ok()
+                {
+                    return format!(
+                        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+                        local_st.wYear,
+                        local_st.wMonth,
+                        local_st.wDay,
+                        local_st.wHour,
+                        local_st.wMinute,
+                        local_st.wSecond
+                    );
+                }
+            }
+        }
+    }
+    format_unix_timestamp_utc(unix_secs)
+}
+
+/// Pure-Rust UTC fallback formatter (`YYYY-MM-DD HH:MM:SS UTC`).
+pub fn format_unix_timestamp_utc(unix_secs: i64) -> String {
+    if unix_secs <= 0 {
+        return "—".to_string();
+    }
+    let days = unix_secs.div_euclid(86_400);
+    let rem = unix_secs.rem_euclid(86_400);
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    let sec = rem % 60;
+
+    // Howard Hinnant civil-from-days algorithm.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}-{d:02} {hour:02}:{min:02}:{sec:02} UTC")
+}
+
+/// Active view tab inside the bottom Selected Download Inspector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InspectorTab {
+    #[default]
+    Telemetry,
+    Segments,
+    Ledger,
+}
+
+/// Maximum number of throughput samples retained per download for the inspector speed graph.
+pub const SPEED_HISTORY_CAPACITY: usize = 120;
+const SPEED_SAMPLE_MIN_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Rolling throughput history and session timing telemetry for a single download.
+#[derive(Debug, Clone, Default)]
+pub struct SpeedHistory {
+    pub samples: VecDeque<u64>,
+    pub peak_bytes_per_sec: u64,
+    sum_bytes_per_sec: u128,
+    sample_count: u64,
+    last_sample_at: Option<Instant>,
+    pub base_elapsed_secs: u64,
+    pub active_started_at: Option<Instant>,
+}
+
+impl SpeedHistory {
+    /// Hydrates a [`SpeedHistory`] from persisted SQLite telemetry.
+    pub fn from_persisted(p: &PersistedSpeedTelemetry) -> Self {
+        let sample_count = p.samples.len() as u64;
+        let sum_bytes_per_sec =
+            u128::from(p.avg_bytes_per_sec).saturating_mul(u128::from(sample_count));
+        Self {
+            samples: p.samples.iter().copied().collect(),
+            peak_bytes_per_sec: p.peak_bytes_per_sec,
+            sum_bytes_per_sec,
+            sample_count,
+            last_sample_at: None,
+            base_elapsed_secs: p.active_elapsed_secs,
+            active_started_at: None,
+        }
+    }
+
+    /// Records a live progress sample, throttling dense bursts to [`SPEED_SAMPLE_MIN_INTERVAL`].
+    pub fn record(&mut self, bytes_per_sec: u64, state: DownloadState, now: Instant) {
+        if state == DownloadState::Active {
+            if self.active_started_at.is_none() {
+                self.active_started_at = Some(now);
+            }
+        } else if let Some(start) = self.active_started_at.take() {
+            self.base_elapsed_secs = self
+                .base_elapsed_secs
+                .saturating_add(now.saturating_duration_since(start).as_secs());
+            self.last_sample_at = None;
+        }
+
+        if state != DownloadState::Active {
+            return;
+        }
+
+        if bytes_per_sec > self.peak_bytes_per_sec {
+            self.peak_bytes_per_sec = bytes_per_sec;
+        }
+
+        let should_push = match self.last_sample_at {
+            None => true,
+            Some(prev) => now.saturating_duration_since(prev) >= SPEED_SAMPLE_MIN_INTERVAL,
+        };
+        if should_push {
+            if self.samples.len() >= SPEED_HISTORY_CAPACITY {
+                self.samples.pop_front();
+            }
+            self.samples.push_back(bytes_per_sec);
+            self.sum_bytes_per_sec = self.sum_bytes_per_sec.saturating_add(u128::from(bytes_per_sec));
+            self.sample_count = self.sample_count.saturating_add(1);
+            self.last_sample_at = Some(now);
+        } else if let Some(last) = self.samples.back_mut() {
+            // Keep the newest point responsive between sample intervals.
+            *last = bytes_per_sec;
+        }
+    }
+
+    /// Returns the session-wide mean throughput in bytes/sec.
+    pub fn average_bytes_per_sec(&self) -> u64 {
+        if self.sample_count == 0 {
+            return 0;
+        }
+        (self.sum_bytes_per_sec / u128::from(self.sample_count)) as u64
+    }
+
+    /// Computes a smoothed moving-average series aligned with `self.samples`.
+    pub fn moving_average_series(&self, window: usize) -> Vec<u64> {
+        let w = window.max(1);
+        let mut out = Vec::with_capacity(self.samples.len());
+        let mut running: u128 = 0;
+        for (i, &val) in self.samples.iter().enumerate() {
+            running += u128::from(val);
+            if i >= w {
+                running -= u128::from(self.samples[i - w]);
+            }
+            let denom = (i + 1).min(w) as u128;
+            out.push((running / denom) as u64);
+        }
+        out
+    }
+
+    /// Returns cumulative active download seconds (persisted base + current active run).
+    pub fn session_elapsed_secs(&self, now: Instant) -> Option<u64> {
+        if let Some(start) = self.active_started_at {
+            return Some(
+                self.base_elapsed_secs
+                    .saturating_add(now.saturating_duration_since(start).as_secs()),
+            );
+        }
+        if self.base_elapsed_secs > 0 || self.sample_count > 0 {
+            return Some(self.base_elapsed_secs);
+        }
+        None
     }
 }
 
@@ -860,138 +1062,6 @@ pub fn compute_status_bar_telemetry(
     telemetry
 }
 
-/// Action dispatched when the user confirms a [`CommandPalette`](chronophoto_ui::components::menus::CommandPalette) entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CommandPaletteAction {
-    PasteUrlAndProbe,
-    PauseAll,
-    ResumeAll,
-    OpenSettings,
-    SwitchTheme { theme_id: String, theme_name: String },
-    JumpToDownload { id: DownloadId, filename: String },
-}
-
-/// Pure descriptor for a single [`CommandPalette`](chronophoto_ui::components::menus::CommandPalette) item.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandPaletteEntry {
-    pub label: String,
-    pub keywords: Vec<String>,
-    pub checked: bool,
-    pub action: CommandPaletteAction,
-}
-
-const MAX_COMMAND_PALETTE_DOWNLOADS: usize = 25;
-
-/// Builds the ordered list of [`CommandPaletteEntry`] items for the main window palette.
-pub fn build_command_palette_entries(
-    rows: &[DownloadRowView],
-    active_theme_id: &str,
-) -> Vec<CommandPaletteEntry> {
-    let mut entries = vec![
-        CommandPaletteEntry {
-            label: "Paste URL & Probe Clipboard".to_string(),
-            keywords: vec![
-                "paste".to_string(),
-                "clipboard".to_string(),
-                "url".to_string(),
-                "add".to_string(),
-                "new".to_string(),
-            ],
-            checked: false,
-            action: CommandPaletteAction::PasteUrlAndProbe,
-        },
-        CommandPaletteEntry {
-            label: "Pause All Downloads".to_string(),
-            keywords: vec!["pause".to_string(), "stop".to_string(), "queue".to_string()],
-            checked: false,
-            action: CommandPaletteAction::PauseAll,
-        },
-        CommandPaletteEntry {
-            label: "Resume All Downloads".to_string(),
-            keywords: vec!["resume".to_string(), "start".to_string(), "queue".to_string()],
-            checked: false,
-            action: CommandPaletteAction::ResumeAll,
-        },
-        CommandPaletteEntry {
-            label: "Open Settings".to_string(),
-            keywords: vec![
-                "settings".to_string(),
-                "preferences".to_string(),
-                "options".to_string(),
-            ],
-            checked: false,
-            action: CommandPaletteAction::OpenSettings,
-        },
-    ];
-
-    for row in rows.iter().take(MAX_COMMAND_PALETTE_DOWNLOADS) {
-        entries.push(CommandPaletteEntry {
-            label: format!("Jump to {}", row.filename),
-            keywords: vec![
-                "jump".to_string(),
-                "select".to_string(),
-                "download".to_string(),
-                row.url.clone(),
-            ],
-            checked: false,
-            action: CommandPaletteAction::JumpToDownload {
-                id: row.id.clone(),
-                filename: row.filename.clone(),
-            },
-        });
-    }
-
-    for preset in chronophoto_ui::palette::ThemeCatalog::new().all_presets() {
-        entries.push(CommandPaletteEntry {
-            label: format!("Switch Theme: {}", preset.name),
-            keywords: vec![
-                "theme".to_string(),
-                "palette".to_string(),
-                "appearance".to_string(),
-                preset.id.to_string(),
-                preset.name.to_string(),
-            ],
-            checked: preset.id == active_theme_id,
-            action: CommandPaletteAction::SwitchTheme {
-                theme_id: preset.id.to_string(),
-                theme_name: preset.name.to_string(),
-            },
-        });
-    }
-
-    entries
-}
-
-/// Filters [`CommandPaletteEntry`] items by case-insensitive substring match against label or keywords.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn filter_command_palette_entries<'a>(
-    entries: &'a [CommandPaletteEntry],
-    query: &str,
-) -> Vec<&'a CommandPaletteEntry> {
-    let trimmed = query.trim().to_ascii_lowercase();
-    if trimmed.is_empty() {
-        return entries.iter().collect();
-    }
-    entries
-        .iter()
-        .filter(|entry| {
-            entry.label.to_ascii_lowercase().contains(&trimmed)
-                || entry
-                    .keywords
-                    .iter()
-                    .any(|kw| kw.to_ascii_lowercase().contains(&trimmed))
-        })
-        .collect()
-}
-
-/// Resolves the [`CommandPaletteAction`] at `index` in `entries`.
-pub fn resolve_command_palette_entry(
-    entries: &[CommandPaletteEntry],
-    index: usize,
-) -> Option<&CommandPaletteAction> {
-    entries.get(index).map(|entry| &entry.action)
-}
-
 /// Primary action triggered by Space or a row's primary button.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrimaryDownloadAction {
@@ -1080,6 +1150,7 @@ pub struct QueueController {
     pub segment_counts: HashMap<DownloadId, usize>,
     pub persisted_segments: HashMap<DownloadId, Vec<SegmentProgress>>,
     persisted_segments_order: Vec<DownloadId>,
+    pub speed_history: HashMap<DownloadId, SpeedHistory>,
     pub settings: Settings,
     pub categories: Vec<DownloadCategory>,
     pub selected_id: Option<DownloadId>,
@@ -1098,6 +1169,7 @@ impl Default for QueueController {
             segment_counts: HashMap::new(),
             persisted_segments: HashMap::new(),
             persisted_segments_order: Vec::new(),
+            speed_history: HashMap::new(),
             settings: Settings::default(),
             categories: default_builtin_categories(),
             selected_id: None,
@@ -1134,6 +1206,19 @@ impl QueueController {
             .retain(|id| existing.contains(id));
         self.started_notified.retain(|id| existing.contains(id));
         self.auto_retries_used.retain(|id, _| existing.contains(id));
+        self.speed_history.retain(|id, _| existing.contains(id));
+        for rec in &self.records {
+            if let Some(ref persisted) = rec.speed_telemetry {
+                self.speed_history
+                    .entry(rec.id.clone())
+                    .and_modify(|hist| {
+                        if hist.samples.is_empty() && !persisted.samples.is_empty() {
+                            *hist = SpeedHistory::from_persisted(persisted);
+                        }
+                    })
+                    .or_insert_with(|| SpeedHistory::from_persisted(persisted));
+            }
+        }
         if let Some(ref anchor) = self.selection_anchor
             && !existing.contains(anchor)
         {
@@ -1188,6 +1273,10 @@ impl QueueController {
                 self.projection.view_dirty = true;
             }
         }
+        self.speed_history
+            .entry(id.clone())
+            .or_default()
+            .record(snapshot.bytes_per_sec, snapshot.state, Instant::now());
         self.live_map.insert(id, snapshot);
     }
 
@@ -1367,6 +1456,9 @@ impl QueueController {
                     .and_then(|s| s.total_bytes.filter(|b| *b > 0).or(Some(s.bytes_downloaded).filter(|b| *b > 0)));
                 if state != DownloadState::Active {
                     self.live_map.remove(&id);
+                    if let Some(hist) = self.speed_history.get_mut(&id) {
+                        hist.record(0, state, Instant::now());
+                    }
                 }
                 self.projection.rows_dirty = true;
                 self.projection.view_dirty = true;
@@ -1640,6 +1732,7 @@ impl QueueController {
     }
 
     /// Returns IDs of all `Paused` or `Failed` `Download`s for `Resume All`.
+    #[allow(dead_code)]
     pub fn resume_all_ids(&self) -> Vec<DownloadId> {
         self.records
             .iter()
@@ -1759,6 +1852,7 @@ mod tests {
             created_at,
             updated_at: created_at,
             category_id: None,
+            speed_telemetry: None,
         }
     }
 
@@ -2567,53 +2661,61 @@ mod tests {
     }
 
     #[test]
-    fn command_palette_builds_filters_and_resolves_actions() {
-        let r1 = DownloadRowView::from_record(
-            &make_record("dl-1", "https://example.com/ubuntu.iso", DownloadState::Active, 10),
-            None,
-            0,
-            None,
-        );
-        let r2 = DownloadRowView::from_record(
-            &make_record("dl-2", "https://example.com/archive.tar.gz", DownloadState::Paused, 20),
-            None,
-            0,
-            None,
-        );
+    fn speed_history_tracks_peak_average_and_moving_average() {
+        let mut hist = SpeedHistory::default();
+        let t0 = Instant::now();
+        hist.record(1000, DownloadState::Active, t0);
+        hist.record(3000, DownloadState::Active, t0 + Duration::from_millis(300));
+        hist.record(2000, DownloadState::Active, t0 + Duration::from_millis(600));
+        assert_eq!(hist.samples.len(), 3);
+        assert_eq!(hist.peak_bytes_per_sec, 3000);
+        assert_eq!(hist.average_bytes_per_sec(), 2000);
+        assert_eq!(hist.moving_average_series(2), vec![1000, 2000, 2500]);
 
-        let entries = build_command_palette_entries(&[r1, r2], "mica-dark");
-        assert!(entries.iter().any(|e| e.action == CommandPaletteAction::PasteUrlAndProbe));
-        assert!(entries.iter().any(|e| e.action == CommandPaletteAction::PauseAll));
-        assert!(entries.iter().any(|e| e.action == CommandPaletteAction::ResumeAll));
-        assert!(entries.iter().any(|e| e.action == CommandPaletteAction::OpenSettings));
-        assert!(entries.iter().any(|e| {
-            matches!(
-                &e.action,
-                CommandPaletteAction::SwitchTheme { theme_id, .. } if theme_id == "mica-dark"
-            ) && e.checked
-        }));
-        assert!(entries.iter().any(|e| {
-            matches!(
-                &e.action,
-                CommandPaletteAction::JumpToDownload { id, .. } if id == &DownloadId::from("dl-1")
-            )
-        }));
+        hist.record(0, DownloadState::Completed, t0 + Duration::from_secs(2));
+        assert_eq!(hist.session_elapsed_secs(t0 + Duration::from_secs(10)), Some(2));
+    }
 
-        let filtered_jump = filter_command_palette_entries(&entries, "ubuntu");
-        assert_eq!(filtered_jump.len(), 1);
-        assert!(matches!(
-            &filtered_jump[0].action,
-            CommandPaletteAction::JumpToDownload { id, .. } if id == &DownloadId::from("dl-1")
-        ));
+    #[test]
+    fn speed_history_accumulates_active_elapsed_across_pause_and_resume() {
+        let persisted = PersistedSpeedTelemetry {
+            peak_bytes_per_sec: 2048,
+            avg_bytes_per_sec: 1024,
+            active_elapsed_secs: 30,
+            samples: vec![1024, 2048],
+        };
+        let mut hist = SpeedHistory::from_persisted(&persisted);
+        let t0 = Instant::now();
+        assert_eq!(hist.session_elapsed_secs(t0 + Duration::from_secs(600)), Some(30));
 
-        let filtered_theme = filter_command_palette_entries(&entries, "theme");
-        assert!(!filtered_theme.is_empty());
-        assert!(filtered_theme.iter().all(|e| matches!(e.action, CommandPaletteAction::SwitchTheme { .. })));
-
+        // Resume 10 minutes later and run for 12s: total active elapsed should be 42s, not 642s.
+        let resume_at = t0 + Duration::from_secs(600);
+        hist.record(1500, DownloadState::Active, resume_at);
         assert_eq!(
-            resolve_command_palette_entry(&entries, 0),
-            Some(&entries[0].action)
+            hist.session_elapsed_secs(resume_at + Duration::from_secs(12)),
+            Some(42)
         );
-        assert_eq!(resolve_command_palette_entry(&entries, entries.len() + 5), None);
+        hist.record(0, DownloadState::Paused, resume_at + Duration::from_secs(12));
+        assert_eq!(
+            hist.session_elapsed_secs(resume_at + Duration::from_secs(999)),
+            Some(42)
+        );
+    }
+
+    #[test]
+    fn format_unix_timestamp_utc_handles_epoch_and_modern_dates() {
+        assert_eq!(format_unix_timestamp_utc(0), "—");
+        assert_eq!(format_unix_timestamp_utc(1), "1970-01-01 00:00:01 UTC");
+        assert_eq!(
+            format_unix_timestamp_utc(1_700_000_000),
+            "2023-11-14 22:13:20 UTC"
+        );
+    }
+
+    #[test]
+    fn format_duration_hms_formats_minutes_and_hours() {
+        assert_eq!(format_duration_hms(0), "00:00");
+        assert_eq!(format_duration_hms(65), "01:05");
+        assert_eq!(format_duration_hms(3661), "01:01:01");
     }
 }

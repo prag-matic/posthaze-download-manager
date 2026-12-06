@@ -923,6 +923,76 @@ impl Settings {
     }
 }
 
+/// Maximum number of throughput samples persisted per `Download`.
+pub const PERSISTED_SPEED_SAMPLE_CAP: usize = 120;
+
+/// Persisted throughput curve and summary statistics for a `Download`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PersistedSpeedTelemetry {
+    /// Peak observed transfer speed in bytes per second.
+    pub peak_bytes_per_sec: u64,
+    /// Mean observed transfer speed in bytes per second.
+    pub avg_bytes_per_sec: u64,
+    /// Cumulative active download duration in seconds (excluding paused intervals).
+    pub active_elapsed_secs: u64,
+    /// Rolling throughput samples in bytes per second (up to [`PERSISTED_SPEED_SAMPLE_CAP`]).
+    pub samples: Vec<u64>,
+}
+
+impl PersistedSpeedTelemetry {
+    /// Encodes this telemetry snapshot into a compact `peak;avg;elapsed;s0,s1,...` SQLite text value.
+    pub fn encode(&self) -> String {
+        let mut out = format!(
+            "{};{};{};",
+            self.peak_bytes_per_sec, self.avg_bytes_per_sec, self.active_elapsed_secs
+        );
+        for (i, s) in self.samples.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&s.to_string());
+        }
+        out
+    }
+
+    /// Decodes a persisted `peak;avg;elapsed;s0,s1,...` (or legacy 3-part) text value.
+    pub fn decode(raw: &str) -> Option<Self> {
+        let parts: Vec<&str> = raw.splitn(4, ';').collect();
+        if parts.len() < 3 {
+            return None;
+        }
+        let peak = parts[0].trim().parse::<u64>().ok()?;
+        let avg = parts[1].trim().parse::<u64>().ok()?;
+        let (active_elapsed_secs, samples_str) = if parts.len() == 4 {
+            let elapsed = parts[2].trim().parse::<u64>().unwrap_or(0);
+            (elapsed, parts[3].trim())
+        } else {
+            (0, parts[2].trim())
+        };
+        let mut samples = Vec::new();
+        if !samples_str.is_empty() {
+            for tok in samples_str.split(',') {
+                if let Ok(val) = tok.trim().parse::<u64>() {
+                    samples.push(val);
+                }
+            }
+            if samples.len() > PERSISTED_SPEED_SAMPLE_CAP {
+                let drop_n = samples.len() - PERSISTED_SPEED_SAMPLE_CAP;
+                samples.drain(..drop_n);
+            }
+        }
+        if peak == 0 && avg == 0 && active_elapsed_secs == 0 && samples.is_empty() {
+            return None;
+        }
+        Some(Self {
+            peak_bytes_per_sec: peak,
+            avg_bytes_per_sec: avg,
+            active_elapsed_secs,
+            samples,
+        })
+    }
+}
+
 /// Marker filename beside the executable that enables self-contained portable data storage.
 pub const PORTABLE_MARKER_FILE: &str = "posthaze.portable";
 
@@ -1756,5 +1826,19 @@ mod tests {
         assert_eq!(effective_category_dir(iso_url_cat, &base), PathBuf::from(r"D:\ISOs"));
         assert_eq!(effective_category_dir(tar_cat, &base), base.join("Archives"));
         assert_eq!(effective_category_dir(fallback, &base), base);
+    }
+
+    #[test]
+    fn persisted_speed_telemetry_round_trips_and_caps_samples() {
+        let tel = PersistedSpeedTelemetry {
+            peak_bytes_per_sec: 4_096_000,
+            avg_bytes_per_sec: 2_048_000,
+            active_elapsed_secs: 42,
+            samples: vec![1_024_000, 2_048_000, 4_096_000, 1_536_000],
+        };
+        let encoded = tel.encode();
+        assert_eq!(PersistedSpeedTelemetry::decode(&encoded), Some(tel));
+        assert_eq!(PersistedSpeedTelemetry::decode("0;0;0;"), None);
+        assert_eq!(PersistedSpeedTelemetry::decode("bad"), None);
     }
 }

@@ -16,6 +16,7 @@ use chronophoto_ui::palette::{ThemeBackdrop, ThemePalette};
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{TYPE_BODY, TYPE_HEADER, TYPE_MICRO, TYPE_ROW_PRIMARY};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::{Transition, transition};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, InteractiveElementExt as _, Theme};
 use gpui_kit::prelude::FluentBuilder;
@@ -145,26 +146,24 @@ fn table_header_fill(palette: &ThemePalette) -> Hsla {
     }
 }
 
-fn table_input_fill(palette: &ThemePalette) -> Hsla {
-    if palette.backdrop == ThemeBackdrop::Mica {
-        Hsla::transparent_black()
-    } else {
-        palette.input_bg.hsla()
-    }
-}
-
 impl PosthazeApp {
-    pub(crate) fn render_toolbar(&self, profile: LayoutProfile, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_toolbar(
+        &self,
+        profile: LayoutProfile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let palette = cx.chrono().palette;
         let chrome_border = palette.chrome_border.hsla();
         let chrome_text = palette.chrome_text.hsla();
         let chrome_muted = palette.chrome_muted.hsla();
         let chrome_hover = palette.chrome_hover.hsla();
-        let input_bg = table_input_fill(&palette);
+        let accent = palette.accent.hsla();
         let mono = Theme::global(cx).mono_font_family.clone();
 
         let selection = self.queue.selection_toolbar();
         let has_query = !self.search_input.read(cx).value().is_empty();
+        let search_focused = self.search_input.read(cx).focus_handle(cx).is_focused(window);
         let active_cat_label = self
             .category_filter
             .as_deref()
@@ -172,7 +171,21 @@ impl PosthazeApp {
             .map(|c| c.name.clone());
         let has_cat_filter = active_cat_label.is_some();
         let cat_button_label = active_cat_label.unwrap_or_else(|| "All categories".to_string());
-        let search_w = if profile.compact_toolbar { 160.0 } else { 210.0 };
+        let search_expanded = search_focused || has_query;
+        let expanded_search_w = if profile.compact_toolbar { 160.0 } else { 220.0 };
+        let collapsed_search_w = 38.0_f32;
+        let target_search_w = if search_expanded {
+            expanded_search_w
+        } else {
+            collapsed_search_w
+        };
+        let search_w = transition(
+            "toolbar-search-width",
+            target_search_w,
+            Transition::new(Duration::from_millis(160)),
+            window,
+            cx,
+        );
 
         div()
             .size_full()
@@ -199,26 +212,70 @@ impl PosthazeApp {
                     .items_center()
                     .child(
                         div()
+                            .id("toolbar-search-cell")
+                            .relative()
                             .w(px(search_w))
                             .h_full()
-                            .px_2p5()
+                            .when(search_expanded, |el| el.px_3().gap_2())
+                            .when(!search_expanded, |el| el.justify_center())
                             .border_l_1()
                             .border_color(chrome_border)
-                            .bg(input_bg)
+                            .bg(if search_expanded {
+                                chrome_hover.opacity(0.65)
+                            } else {
+                                Hsla::transparent_black()
+                            })
+                            .hover(move |s| s.bg(chrome_hover.opacity(0.5)))
+                            .cursor_pointer()
                             .flex()
                             .items_center()
-                            .gap_1p5()
+                            .overflow_hidden()
+                            .tooltip(|window, cx| {
+                                Tooltip::new("Filter downloads (Ctrl+F)").build(window, cx)
+                            })
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.search_input.update(cx, |state, cx| {
+                                    state.focus(window, cx);
+                                });
+                                cx.notify();
+                            }))
                             .child(
                                 Icon::new(IconName::Search)
                                     .size(px(14.0))
-                                    .text_color(if has_query { chrome_text } else { chrome_muted }),
+                                    .text_color(if search_focused {
+                                        accent
+                                    } else if has_query {
+                                        chrome_text
+                                    } else {
+                                        chrome_muted
+                                    }),
                             )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(GridInputBox::new(&self.search_input).framed(false)),
-                            ),
+                            .when(search_expanded || search_w > collapsed_search_w + 12.0, |el| {
+                                el.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .child(
+                                            GridInputBox::new(&self.search_input)
+                                                .framed(false)
+                                                .text_size(TYPE_MICRO)
+                                                .line_height(px(16.0)),
+                                        ),
+                                )
+                            })
+                            .when(search_focused, |el| {
+                                el.child(
+                                    div()
+                                        .absolute()
+                                        .bottom_0()
+                                        .left_0()
+                                        .right_0()
+                                        .h(px(2.0))
+                                        .bg(accent),
+                                )
+                            }),
                     )
                     .when(has_query, |el| {
                         el.child(self.toolbar_cell_button(
@@ -1538,6 +1595,7 @@ mod tests {
                 created_at: 1,
                 updated_at: 1,
                 category_id: None,
+                speed_telemetry: None,
             };
             DownloadRowView::from_record(&record, None, 0, None)
         };
@@ -1592,6 +1650,7 @@ mod tests {
                 created_at: 1,
                 updated_at: 1,
                 category_id: None,
+                speed_telemetry: None,
             };
             DownloadRowView::from_record(&record, None, 0, None)
         };

@@ -391,8 +391,12 @@ impl PreflightWindow {
                 ..
             } => match active_tab {
                 PreflightTab::General => {
-                    let mut h = 252.0;
-                    if *category_dropdown_open {
+                    let mut h = if self.settings.auto_categorize_folders {
+                        252.0
+                    } else {
+                        214.0
+                    };
+                    if self.settings.auto_categorize_folders && *category_dropdown_open {
                         h += category_dropdown_extra_height(categories);
                     }
                     if *dir_dropdown_open {
@@ -527,7 +531,10 @@ impl PreflightWindow {
         req.headers = final_headers;
         req.known_content_length = info.content_length;
         req.skip_probe = self.hints.skip_probe;
-        req.category_id = Some(selected_category_id);
+        req.category_id = self
+            .settings
+            .auto_categorize_folders
+            .then_some(selected_category_id);
         if !self.hints.skip_probe {
             req.preflight_probe = Some(info.as_ref().clone());
         }

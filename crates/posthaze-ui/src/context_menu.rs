@@ -342,6 +342,7 @@ mod tests {
             created_at: 1,
             updated_at: 1,
             category_id: None,
+            speed_telemetry: None,
         };
         DownloadRowView::from_record(&record, None, 0, None)
     }

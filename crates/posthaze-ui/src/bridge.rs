@@ -65,6 +65,7 @@ pub enum EngineCommand {
         id: DownloadId,
         target_dir: PathBuf,
     },
+    #[allow(dead_code)]
     ResumeMany(Vec<DownloadId>),
     PauseMany(Vec<DownloadId>),
     /// Delete multiple `Download`s from the `Queue` (and optionally their files on disk).

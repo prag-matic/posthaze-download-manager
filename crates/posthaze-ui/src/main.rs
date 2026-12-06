@@ -6,7 +6,6 @@ mod add_url_window;
 mod assets;
 mod bridge;
 mod browser_integration;
-mod command_palette;
 mod context_menu;
 mod curl_parser;
 mod diagnostics;
@@ -37,7 +36,6 @@ use chronophoto_ui::components::layout::{
     BrandPlate, PaneBay, PaneBayTone, PanePlate, PanePlateTone, SashAxis, SplitSash, StatusBar,
     WindowTitleBar,
 };
-use chronophoto_ui::components::menus::CommandState;
 use chronophoto_ui::components::shared::{AlertTone, CellBorder, GridTone};
 use chronophoto_ui::palette::ThemeBackdrop;
 use chronophoto_ui::platform::{
@@ -57,7 +55,6 @@ use posthaze_engine::{
 
 use crate::assets::{BRAND_LOGO_SVG, PosthazeAssets};
 use crate::bridge::{EngineBridge, EngineCommand, EngineSnapshot};
-use crate::command_palette::render_command_palette;
 use crate::context_menu::ContextMenuAction;
 use crate::curl_parser::parse_url_or_curl;
 use crate::inspector::{InspectorCallbacks, render_inspector};
@@ -68,7 +65,7 @@ use crate::motion::DownloadMotion;
 use crate::notifications::{
     InAppToastSpec, ToastActivation, ToastDispatcher, ToastRequest, browser_capture_toast,
     checksum_copied_toast, clipboard_empty_toast, init_toast_notifications, integrity_result_toast,
-    settings_saved_toast, theme_switched_toast, update_available_toast, update_up_to_date_toast,
+    settings_saved_toast, update_available_toast, update_up_to_date_toast,
 };
 use crate::platform_hooks::{
     TaskbarProgressState, hide_window_to_tray, is_window_visible, open_file_in_shell,
@@ -81,8 +78,8 @@ use crate::settings_modal::SettingsTab;
 use crate::settings_window::{SettingsWindow, SettingsWindowHandle};
 use crate::updater::UpdateState;
 use crate::view_model::{
-    COLLAPSED_INSPECTOR_HEIGHT, CommandPaletteAction, DEFAULT_INSPECTOR_HEIGHT,
-    DEFAULT_SIDEBAR_WIDTH, FilterTab, INSPECTOR_MAGNETIC_SNAP_RADIUS, KeyboardAction,
+    COLLAPSED_INSPECTOR_HEIGHT, DEFAULT_INSPECTOR_HEIGHT,
+    DEFAULT_SIDEBAR_WIDTH, FilterTab, INSPECTOR_MAGNETIC_SNAP_RADIUS, InspectorTab, KeyboardAction,
     KeyboardContext, PrimaryDownloadAction, QueueController, RAIL_SIDEBAR_WIDTH, SortColumn,
     SortDirection, ToastEvent, UiEffect, apply_magnetic_detent, compute_layout_profile, compute_status_bar_telemetry,
     derive_display_filename, resolve_inspector_drag, resolve_keyboard_action, resolve_sidebar_drag,
@@ -199,13 +196,12 @@ pub(crate) struct PosthazeApp {
     settings_theme_preview: Option<(String, Option<String>)>,
     confirm_modal: Option<ConfirmAction>,
     file_op_modal: Option<FileOpModalState>,
-    command_palette_open: bool,
-    command_state: Entity<CommandState>,
     next_probe_cascade: usize,
     pub(crate) sidebar_width: f32,
     pub(crate) sidebar_collapsed: bool,
     pub(crate) inspector_height: f32,
     pub(crate) inspector_collapsed: bool,
+    pub(crate) inspector_tab: InspectorTab,
     active_resize: Option<ActiveResize>,
     last_resize_notify: Option<Instant>,
     resize_notify_pending: bool,
@@ -255,11 +251,12 @@ impl PosthazeApp {
         })
         .detach();
 
-        let search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Filter downloads")
-        });
+        let search_input = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&search_input, window, |_, _, ev: &InputEvent, _, cx| {
-            if matches!(ev, InputEvent::Change) {
+            if matches!(
+                ev,
+                InputEvent::Change | InputEvent::Focus | InputEvent::Blur
+            ) {
                 cx.notify();
             }
         })
@@ -297,13 +294,12 @@ impl PosthazeApp {
             settings_theme_preview: None,
             confirm_modal: None,
             file_op_modal: None,
-            command_palette_open: false,
-            command_state: cx.new(|cx| CommandState::new(window, cx)),
             next_probe_cascade: 0,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             sidebar_collapsed: true,
             inspector_height: DEFAULT_INSPECTOR_HEIGHT,
             inspector_collapsed: true,
+            inspector_tab: InspectorTab::Telemetry,
             active_resize: None,
             last_resize_notify: None,
             resize_notify_pending: false,
@@ -1915,6 +1911,7 @@ impl PosthazeApp {
         self.run_shell_open(move || open_folder_in_shell(&path), cx);
     }
 
+    #[allow(dead_code)]
     fn resume_all(&mut self, cx: &mut Context<Self>) {
         let ids = self.queue.resume_all_ids();
         self.run_command(EngineCommand::ResumeMany(ids), cx);
@@ -2055,15 +2052,24 @@ impl Render for PosthazeApp {
             })
             .unwrap_or_default();
 
+        let selected_speed_history = self
+            .queue
+            .selected_id
+            .as_ref()
+            .and_then(|id| self.queue.speed_history.get(id));
+
         let inspector_motion = selected_row
             .map(|r| self.motion.sample(&r.id, r.total_bytes, Instant::now()))
             .unwrap_or_default();
         let entity_restart = cx.entity().clone();
         let entity_delete = cx.entity().clone();
         let entity_inspector_toggle = cx.entity().clone();
+        let entity_inspector_tab = cx.entity().clone();
         let inspector = render_inspector(
             selected_row,
             &selected_segments,
+            selected_speed_history,
+            self.inspector_tab,
             render_inspector_collapsed,
             inspector_motion,
             cx,
@@ -2099,6 +2105,14 @@ impl Render for PosthazeApp {
                         app.motion.animate_inspector(from, to);
                         app.ensure_motion_loop(cx);
                         cx.notify();
+                    });
+                },
+                on_select_tab: move |tab: InspectorTab, _: &mut Window, cx: &mut App| {
+                    entity_inspector_tab.update(cx, |app, cx| {
+                        if app.inspector_tab != tab {
+                            app.inspector_tab = tab;
+                            cx.notify();
+                        }
                     });
                 },
             },
@@ -2273,14 +2287,6 @@ impl Render for PosthazeApp {
                 let ctrl_or_cmd =
                     event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
                 let shift = event.keystroke.modifiers.shift;
-                if ctrl_or_cmd && key == "k" {
-                    app.command_palette_open = !app.command_palette_open;
-                    cx.notify();
-                    return;
-                }
-                if app.command_palette_open {
-                    return;
-                }
                 if ctrl_or_cmd && key == "q" {
                     app.quitting = true;
                     cx.quit();
@@ -2288,6 +2294,31 @@ impl Render for PosthazeApp {
                 }
                 if ctrl_or_cmd && key == "," {
                     app.open_settings_window(SettingsTab::General, cx);
+                    return;
+                }
+                if ctrl_or_cmd
+                    && key == "f"
+                    && !kb_ctx.has_confirm_modal
+                    && !kb_ctx.has_any_preflight
+                    && !kb_ctx.has_file_op_modal
+                {
+                    app.search_input.update(cx, |state, cx| {
+                        state.focus(window, cx);
+                    });
+                    cx.notify();
+                    return;
+                }
+                if key == "escape"
+                    && app.search_input.read(cx).focus_handle(cx).is_focused(window)
+                    && !kb_ctx.has_confirm_modal
+                    && !kb_ctx.has_any_preflight
+                    && !kb_ctx.has_file_op_modal
+                {
+                    app.search_input.update(cx, |state, cx| {
+                        state.set_value("", window, cx);
+                    });
+                    app.focus_handle.focus(window, cx);
+                    cx.notify();
                     return;
                 }
                 if ctrl_or_cmd
@@ -2564,7 +2595,7 @@ impl Render for PosthazeApp {
                                     .flex_shrink_0()
                                     .mb(px(8.0))
                                     .overflow_hidden()
-                                    .child(self.render_toolbar(profile, cx)),
+                                    .child(self.render_toolbar(profile, window, cx)),
                             )
                             .when_some(self.status_banner.clone(), |el, msg| {
                                 el.child(
@@ -2683,7 +2714,6 @@ impl Render for PosthazeApp {
             })
             .when_some(file_op_overlay, |el, overlay| el.child(overlay))
             .when_some(confirm_overlay, |el, overlay| el.child(overlay))
-            .child(self.render_command_palette(cx))
     }
 }
 
@@ -2810,100 +2840,8 @@ impl PosthazeApp {
                             .child(brand_pill)
                             .when_some(update_chip, |el, chip| el.child(chip))
                             .when_some(telemetry_pill, |el, pill| el.child(pill)),
-                    )
-                    .child(
-                        div()
-                            .h(px(24.0))
-                            .rounded(control_radius)
-                            .border_1()
-                            .border_color(chrome_border)
-                            .bg(chrome_elevated)
-                            .overflow_hidden()
-                            .flex()
-                            .items_center()
-                            .child(
-                                GridCellButton::new("titlebar-command-palette")
-                                    .h_full()
-                                    .icon(IconName::Search)
-                                    .label("Ctrl+K")
-                                    .tooltip("Open Command Palette (Ctrl+K)")
-                                    .tone(GridTone::Chrome)
-                                    .rest_bg(Hsla::transparent_black())
-                                    .rest_fg(chrome_muted)
-                                    .border(CellBorder::None)
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.command_palette_open = true;
-                                        cx.notify();
-                                    })),
-                            ),
                     ),
             )
-    }
-
-    fn execute_command_palette_action(
-        &mut self,
-        action: CommandPaletteAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match action {
-            CommandPaletteAction::PasteUrlAndProbe => {
-                self.paste_and_probe_from_clipboard(window, cx);
-            }
-            CommandPaletteAction::PauseAll => {
-                self.pause_all(cx);
-            }
-            CommandPaletteAction::ResumeAll => {
-                self.resume_all(cx);
-            }
-            CommandPaletteAction::OpenSettings => {
-                self.open_settings_window(SettingsTab::General, cx);
-            }
-            CommandPaletteAction::SwitchTheme {
-                theme_id,
-                theme_name,
-            } => {
-                self.settings_theme_preview = None;
-                self.queue.settings.ui_theme = theme_id.clone();
-                let accent = self.queue.settings.ui_accent_override.clone();
-                self.last_applied_theme = Some((theme_id.clone(), accent.clone()));
-                sync_theme_and_backdrops(&theme_id, accent.as_deref(), cx);
-                self.run_command(
-                    EngineCommand::UpdateSettings(self.queue.settings.clone()),
-                    cx,
-                );
-                cx.push_toast(window, theme_switched_toast(&theme_name).into_toast_item());
-                cx.notify();
-            }
-            CommandPaletteAction::JumpToDownload { id, .. } => {
-                self.queue.select_single(id.clone());
-                self.load_segments_for(id, cx);
-                cx.notify();
-            }
-        }
-    }
-
-    fn render_command_palette(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let e_close = cx.entity().clone();
-        let e_confirm = cx.entity().clone();
-        render_command_palette(
-            &self.command_state,
-            self.command_palette_open,
-            self.queue.all_rows(),
-            &self.queue.settings.ui_theme,
-            move |_, cx| {
-                e_close.update(cx, |app, cx| {
-                    app.command_palette_open = false;
-                    cx.notify();
-                });
-            },
-            move |action, window, cx| {
-                e_confirm.update(cx, |app, cx| {
-                    app.command_palette_open = false;
-                    app.execute_command_palette_action(action, window, cx);
-                });
-            },
-        )
     }
 }
 

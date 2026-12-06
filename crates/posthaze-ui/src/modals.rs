@@ -663,97 +663,99 @@ pub(crate) fn render_preflight_card(
                                         .into_any_element(),
                                 ),
                             ))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .id("pf-category-row")
-                                            .h(px(30.0))
-                                            .w_full()
-                                            .bg(input_bg)
-                                            .border_1()
-                                            .border_color(chrome_border)
-                                            .flex()
-                                            .items_center()
-                                            .overflow_hidden()
-                                            .child(
-                                                div()
-                                                    .w(px(68.0))
-                                                    .flex_shrink_0()
-                                                    .h_full()
-                                                    .px_2()
-                                                    .bg(chrome_elevated)
-                                                    .border_r_1()
-                                                    .border_color(chrome_border)
-                                                    .flex()
-                                                    .items_center()
-                                                    .font_family(mono.clone())
-                                                    .text_size(TYPE_MICRO)
-                                                    .text_color(chrome_muted)
-                                                    .child("CATEGORY"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("pf-cat-trigger")
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .h_full()
-                                                    .px_2()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_between()
-                                                    .gap_2()
-                                                    .cursor_pointer()
-                                                    .hover(move |s| s.bg(surface_hover))
-                                                    .on_click(move |_, window, cx| {
-                                                        on_toggle_category_dropdown(window, cx)
-                                                    })
-                                                    .child(
-                                                        div()
-                                                            .flex()
-                                                            .items_center()
-                                                            .gap_2()
-                                                            .min_w_0()
-                                                            .child(
-                                                                div()
-                                                                    .text_size(TYPE_BODY)
-                                                                    .font_weight(FontWeight::MEDIUM)
-                                                                    .text_color(chrome_text)
-                                                                    .truncate()
-                                                                    .child(active_cat_name),
-                                                            )
-                                                            .when(is_auto_matched, |el| {
-                                                                el.child(
-                                                                    GridBadge::new("AUTO")
-                                                                        .tone(BadgeTone::Neutral),
-                                                                )
-                                                            }),
-                                                    )
-                                                    .child(
-                                                        Icon::new(if *category_dropdown_open {
-                                                            IconName::ChevronUp
-                                                        } else {
-                                                            IconName::ChevronDown
+                            .when(auto_categorize_enabled, |el| {
+                                el.child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .id("pf-category-row")
+                                                .h(px(30.0))
+                                                .w_full()
+                                                .bg(input_bg)
+                                                .border_1()
+                                                .border_color(chrome_border)
+                                                .flex()
+                                                .items_center()
+                                                .overflow_hidden()
+                                                .child(
+                                                    div()
+                                                        .w(px(68.0))
+                                                        .flex_shrink_0()
+                                                        .h_full()
+                                                        .px_2()
+                                                        .bg(chrome_elevated)
+                                                        .border_r_1()
+                                                        .border_color(chrome_border)
+                                                        .flex()
+                                                        .items_center()
+                                                        .font_family(mono.clone())
+                                                        .text_size(TYPE_MICRO)
+                                                        .text_color(chrome_muted)
+                                                        .child("CATEGORY"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("pf-cat-trigger")
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .h_full()
+                                                        .px_2()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .gap_2()
+                                                        .cursor_pointer()
+                                                        .hover(move |s| s.bg(surface_hover))
+                                                        .on_click(move |_, window, cx| {
+                                                            on_toggle_category_dropdown(window, cx)
                                                         })
-                                                        .size(px(13.0))
-                                                        .text_color(chrome_muted),
-                                                    ),
-                                            ),
-                                    )
-                                    .when(*category_dropdown_open, |el| {
-                                        let pick_cat = on_pick_category.clone();
-                                        el.child(render_category_dropdown_panel(
-                                            categories,
-                                            selected_category_id,
-                                            default_dir.as_path(),
-                                            cx,
-                                            move |cat_id, window, cx| pick_cat(cat_id, window, cx),
-                                        ))
-                                    }),
-                            )
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap_2()
+                                                                .min_w_0()
+                                                                .child(
+                                                                    div()
+                                                                        .text_size(TYPE_BODY)
+                                                                        .font_weight(FontWeight::MEDIUM)
+                                                                        .text_color(chrome_text)
+                                                                        .truncate()
+                                                                        .child(active_cat_name),
+                                                                )
+                                                                .when(is_auto_matched, |el| {
+                                                                    el.child(
+                                                                        GridBadge::new("AUTO")
+                                                                            .tone(BadgeTone::Neutral),
+                                                                    )
+                                                                }),
+                                                        )
+                                                        .child(
+                                                            Icon::new(if *category_dropdown_open {
+                                                                IconName::ChevronUp
+                                                            } else {
+                                                                IconName::ChevronDown
+                                                            })
+                                                            .size(px(13.0))
+                                                            .text_color(chrome_muted),
+                                                        ),
+                                                ),
+                                        )
+                                        .when(*category_dropdown_open, |el| {
+                                            let pick_cat = on_pick_category.clone();
+                                            el.child(render_category_dropdown_panel(
+                                                categories,
+                                                selected_category_id,
+                                                default_dir.as_path(),
+                                                cx,
+                                                move |cat_id, window, cx| pick_cat(cat_id, window, cx),
+                                            ))
+                                        }),
+                                )
+                            })
                             .child(
                                 div()
                                     .w_full()

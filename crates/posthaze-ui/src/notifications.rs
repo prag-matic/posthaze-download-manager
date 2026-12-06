@@ -226,16 +226,6 @@ pub(crate) fn update_up_to_date_toast() -> InAppToastSpec {
     }
 }
 
-/// Toast emitted when switching themes from the `CommandPalette`.
-pub(crate) fn theme_switched_toast(theme_name: &str) -> InAppToastSpec {
-    InAppToastSpec {
-        id: "theme-switched".to_string(),
-        title: "THEME APPLIED".to_string(),
-        description: Some(format!("Switched to {theme_name}.")),
-        tone: chronophoto_ui::components::shared::AlertTone::Info,
-    }
-}
-
 fn escape_xml(input: &str) -> String {
     let mut escaped = String::with_capacity(input.len());
     for ch in input.chars() {

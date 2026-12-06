@@ -3,6 +3,20 @@
 All notable changes to Posthaze Download Manager are documented in this file.
 When a `vX.Y.Z` tag is pushed, `.github/workflows/release.yml` automatically uses the matching `## [X.Y.Z]` section below as the GitHub Release notes (falling back to GitHub's auto-generated notes if no section is present).
 
+## [0.3.1] - 2026-12-06
+
+### What's New
+- **Settings Window Guttered Layout & Clarity (`posthaze-ui`):**
+  - Redesigned Settings with independent guttered `PanePlate` setting groups (`8px` recessed channel), a pinned header plate matching the sidebar surface, and a dedicated scrollbar gutter.
+  - Compacted the theme picker into a 3-column single-row tile grid with an active-theme summary line, and added an **About** section to **Settings → System**.
+  - Renamed **Categorize Downloads**, disabled dependent category controls when off, and hid the Category selector in **Pre-Flight** when categorization is disabled.
+  - Quieted typography and clarified labels and helper copy across all six Settings tabs.
+- **Persistent Speed Telemetry (`posthaze-engine` & Inspector):**
+  - Added SQLite migration `0014_speed_telemetry.sql` and persisted download speed telemetry (`speed_telemetry`) for the Inspector speed graph and stats.
+
+### Polish & Fixes
+- **Deterministic CLI Fault-Injection Tests (`posthaze-cli`):** Seeded the `serve` fault-injection test with `--seed` and `SplitMix64`.
+
 ## [0.3.0] - 2026-12-06
 
 ### What's New

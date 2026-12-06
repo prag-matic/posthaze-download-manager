@@ -13,8 +13,9 @@ use sqlx::sqlite::{
 };
 
 use crate::model::{
-    DownloadCategory, GENERAL_CATEGORY_ID, PlannedSegment, SegmentCheckpoint,
-    default_builtin_categories, normalize_extension_list, normalize_pattern_list,
+    DownloadCategory, GENERAL_CATEGORY_ID, PersistedSpeedTelemetry, PlannedSegment,
+    SegmentCheckpoint, default_builtin_categories, normalize_extension_list,
+    normalize_pattern_list,
 };
 use crate::probe::ProbeResult;
 use crate::{
@@ -26,7 +27,7 @@ const DOWNLOAD_SELECT_COLUMNS: &str = "
     id, url, final_url, output_dir, output_path, part_path, state,
     content_length, supports_ranges, etag, last_modified,
     max_workers, sync_on_complete, request_headers, bytes_downloaded,
-    error_message, created_at, updated_at, category_id
+    error_message, created_at, updated_at, category_id, speed_telemetry
 ";
 
 /// Runs embedded SQLite migrations, reconciling line-ending checksum mismatches on existing
@@ -89,6 +90,8 @@ pub struct DownloadRecord {
     pub updated_at: i64,
     /// Optional resolved [`DownloadCategory`](crate::DownloadCategory) identifier.
     pub category_id: Option<String>,
+    /// Persisted throughput curve and peak/average speed telemetry, if recorded.
+    pub speed_telemetry: Option<PersistedSpeedTelemetry>,
 }
 
 impl DownloadRecord {
@@ -1186,6 +1189,21 @@ impl DownloadStore {
         Ok(())
     }
 
+    /// Persists the encoded [`PersistedSpeedTelemetry`] curve for `id`.
+    pub(crate) async fn save_speed_telemetry(
+        &self,
+        id: &DownloadId,
+        telemetry: Option<&PersistedSpeedTelemetry>,
+    ) -> Result<(), EngineError> {
+        let encoded = telemetry.map(PersistedSpeedTelemetry::encode);
+        sqlx::query("UPDATE downloads SET speed_telemetry = ? WHERE id = ?")
+            .bind(encoded)
+            .bind(id.as_str())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     /// Deletes a `Download` record and its cascaded `Segment`s.
     pub(crate) async fn delete_download(&self, id: &DownloadId) -> Result<(), EngineError> {
         sqlx::query("DELETE FROM downloads WHERE id = ?")
@@ -1479,6 +1497,9 @@ fn row_to_record(row: SqliteRow) -> Result<DownloadRecord, EngineError> {
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
         category_id: row.try_get("category_id")?,
+        speed_telemetry: row
+            .try_get::<Option<String>, _>("speed_telemetry")?
+            .and_then(|raw| PersistedSpeedTelemetry::decode(&raw)),
     })
 }
 
