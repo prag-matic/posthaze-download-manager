@@ -1,5 +1,6 @@
 //! Shared async token-bucket bandwidth limiter across active `Worker`s.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -77,5 +78,42 @@ impl BandwidthLimiter {
 
             tokio::time::sleep(sleep_dur).await;
         }
+    }
+}
+
+/// Composed global and per-`Download` bandwidth limiters (`min(global, per_download)`).
+#[derive(Debug, Clone)]
+pub(crate) struct TransferLimiters {
+    global: Arc<BandwidthLimiter>,
+    per_download: Option<Arc<BandwidthLimiter>>,
+}
+
+impl TransferLimiters {
+    /// Creates a composed limiter from the global engine limiter and an optional per-`Download` limiter.
+    pub(crate) fn new(
+        global: Arc<BandwidthLimiter>,
+        per_download: Option<Arc<BandwidthLimiter>>,
+    ) -> Self {
+        Self {
+            global,
+            per_download,
+        }
+    }
+
+    /// Returns `true` when neither the global nor per-`Download` bandwidth cap is active (`0`).
+    pub(crate) fn is_unlimited(&self) -> bool {
+        self.global.is_unlimited()
+            && self
+                .per_download
+                .as_deref()
+                .is_none_or(BandwidthLimiter::is_unlimited)
+    }
+
+    /// Waits until `bytes` tokens are available under both the per-`Download` and global limits.
+    pub(crate) async fn acquire(&self, bytes: u64) {
+        if let Some(dl) = &self.per_download {
+            dl.acquire(bytes).await;
+        }
+        self.global.acquire(bytes).await;
     }
 }

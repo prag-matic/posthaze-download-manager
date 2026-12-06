@@ -10,7 +10,7 @@ use tokio::task::JoinSet;
 
 use crate::model::SegmentCheckpoint;
 use crate::probe::{apply_custom_headers, status_to_error};
-use crate::throttle::BandwidthLimiter;
+use crate::throttle::TransferLimiters;
 use crate::writer::{PartFileWriter, PooledBuffer};
 use crate::EngineError;
 
@@ -35,7 +35,7 @@ struct TransferContext<'a> {
     client: &'a reqwest::Client,
     url: &'a str,
     headers: &'a [(String, String)],
-    limiter: Option<&'a BandwidthLimiter>,
+    limiter: Option<&'a TransferLimiters>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,7 +224,7 @@ pub(crate) async fn execute_single_stream(
     client: &reqwest::Client,
     url: &str,
     headers: &[(String, String)],
-    limiter: Option<&BandwidthLimiter>,
+    limiter: Option<&TransferLimiters>,
     expected_content_length: Option<u64>,
     initial_response: Option<reqwest::Response>,
     writer: &PartFileWriter,
@@ -287,7 +287,7 @@ pub(crate) async fn execute_multi_segment(
     client: &reqwest::Client,
     url: &str,
     headers: &[(String, String)],
-    limiter: Option<&Arc<BandwidthLimiter>>,
+    limiter: Option<&TransferLimiters>,
     total_bytes: u64,
     max_workers: usize,
     initial_response: Option<reqwest::Response>,
@@ -337,7 +337,7 @@ pub(crate) async fn execute_multi_segment_from_checkpoints(
     client: &reqwest::Client,
     url: &str,
     headers: &[(String, String)],
-    limiter: Option<&Arc<BandwidthLimiter>>,
+    limiter: Option<&TransferLimiters>,
     checkpoints: Vec<SegmentCheckpoint>,
     max_workers: usize,
     mut initial_response: Option<reqwest::Response>,
@@ -458,7 +458,7 @@ pub(crate) async fn execute_multi_segment_from_checkpoints(
                 client: &client,
                 url: &url,
                 headers: &headers,
-                limiter: limiter.as_deref(),
+                limiter: limiter.as_ref(),
             };
             let res = run_worker_loop(
                 tctx,
@@ -1092,7 +1092,7 @@ async fn flush_tail_chunk(
 
 async fn stream_unbounded_to_writer(
     resp: reqwest::Response,
-    limiter: Option<&BandwidthLimiter>,
+    limiter: Option<&TransferLimiters>,
     writer: &PartFileWriter,
     downloaded: &AtomicU64,
     mut control_rx: watch::Receiver<ControlSignal>,

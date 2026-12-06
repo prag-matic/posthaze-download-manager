@@ -73,6 +73,11 @@ pub enum EngineCommand {
         ids: Vec<DownloadId>,
         file_mode: Option<DeleteFileMode>,
     },
+    /// Updates a `Download`'s per-`Download` speed limit in KiB/s (`0` = unlimited).
+    SetDownloadSpeedLimit {
+        id: DownloadId,
+        limit_kib: u64,
+    },
 }
 
 /// Outcome of executing an [`EngineCommand`], carrying the refreshed [`EngineSnapshot`].
@@ -317,6 +322,10 @@ impl EngineBridge {
                     for id in ids {
                         let _ = engine.delete_with_mode(&id, file_mode).await;
                     }
+                    None
+                }
+                EngineCommand::SetDownloadSpeedLimit { id, limit_kib } => {
+                    engine.set_download_speed_limit(&id, limit_kib).await?;
                     None
                 }
             };

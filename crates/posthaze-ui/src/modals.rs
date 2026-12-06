@@ -195,6 +195,7 @@ pub(crate) struct PreflightCallbacks {
     pub on_toggle_category_dropdown: UiCallback,
     pub on_pick_category: UiCallbackArg<String>,
     pub on_headers_expand_change: UiCallbackArg<bool>,
+    pub on_toggle_progress_window: UiCallback,
 }
 
 pub(crate) fn render_preflight_card(
@@ -202,6 +203,7 @@ pub(crate) fn render_preflight_card(
     cx: &App,
     show_add_paused: bool,
     auto_categorize_enabled: bool,
+    open_progress_window: bool,
     callbacks: PreflightCallbacks,
 ) -> AnyElement {
     let PreflightCallbacks {
@@ -218,6 +220,7 @@ pub(crate) fn render_preflight_card(
         on_toggle_category_dropdown,
         on_pick_category,
         on_headers_expand_change,
+        on_toggle_progress_window,
     } = callbacks;
     let palette = cx.chrono().palette;
     let chrome_bg = palette.chrome_bg.hsla();
@@ -1129,6 +1132,23 @@ pub(crate) fn render_preflight_card(
                     div().bg(chrome_bg).child(
                         GridModalFooter::new()
                             .tone(GridTone::Chrome)
+                            .child(
+                                GridCellButton::new("pf-progress-window")
+                                    .icon(if open_progress_window {
+                                        IconName::Check
+                                    } else {
+                                        IconName::ArrowUpRight
+                                    })
+                                    .label("Progress Win")
+                                    .tooltip("Open dedicated Download Progress Window on start")
+                                    .tone(GridTone::Chrome)
+                                    .when(open_progress_window, |b| {
+                                        b.rest_fg(palette.accent.hsla())
+                                    })
+                                    .on_click(move |_, window, cx| {
+                                        on_toggle_progress_window(window, cx)
+                                    }),
+                            )
                             .child(
                                 GridCellButton::new("pf-cancel")
                                     .icon(IconName::X)

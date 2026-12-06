@@ -54,6 +54,7 @@ Multi-connection acceleration, crash-safe resume, native Windows 11 Mica themes,
 - **Native Windows feel, tiny footprint:** Pure Rust and GPU-accelerated GPUI—uses **~86 MiB RAM** and **0% CPU** when minimized to the System Tray, even with 500 downloads in your queue.
 - **Browser capture for Chrome, Edge & Brave:** Send downloads and right-click links—along with login cookies, referrers, and headers—straight into Posthaze.
 - **8 built-in themes + Windows 11 Mica:** Includes **Mica (System)**, **Mica Dark**, **Mica Light**, and 5 opaque themes (with automatic fallback on Windows 10).
+- **Download Workflows & IDM-Style Progress Window:** Choose between the **Pre-Flight** confirmation window, **Auto-Start to UI**, or an **IDM-Style Progress Window** with live throughput oscilloscope, per-segment connection telemetry, per-download speed limiter, completion actions, and checksum verification ([guide](docs/download-workflows.md)).
 - **Power-user controls:** **`Ctrl+K` Command Palette**, speed limits, HTTP/HTTPS/SOCKS5 proxies, custom headers, **Paste as cURL**, FIFO queues, **Verify Checksum** integrity checks, Recycle Bin support, non-blocking in-app toasts & native Windows notifications, System Tray mode, and a full CLI (`posthaze-cli`).
 - **Verified auto-updates:** Checks GitHub Releases and verifies every installer with both **Ed25519** signatures and **SHA-256** checksums before upgrading.
 
@@ -155,6 +156,7 @@ cargo run --release -p posthaze-cli -- bench --sizes 100M -c 1,4,8,16 --runs 3
 ## Documentation
 
 - [Documentation Index](docs/README.md) — Architecture, milestones, ADRs, and API docs
+- [Download Workflows & IDM-Style Progress Window](docs/download-workflows.md) — Pre-Flight, Auto-Start, and per-download progress window
 - [Auto-Updater & Signature Verification](docs/auto-updater.md) — Ed25519 + SHA-256 upgrades and portable mode
 - [Release Packaging & Portable Mode](docs/release-packaging-and-portable-mode.md) — Windows installer, `posthaze.portable`, System Tray, and logs
 - [Creating Themes](docs/creating-themes.md) — 8 built-in themes (including Windows 11 Mica) and palette tokens

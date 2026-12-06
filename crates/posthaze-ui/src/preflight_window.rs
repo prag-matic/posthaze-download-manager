@@ -61,6 +61,7 @@ pub(crate) struct PreflightWindow {
     _appearance_subscription: Subscription,
     probe_generation: u64,
     confirm_in_flight: bool,
+    open_progress_window: bool,
 }
 
 impl PreflightWindow {
@@ -73,6 +74,7 @@ impl PreflightWindow {
         url: String,
         headers: Vec<(String, String)>,
         hints: PreflightHints,
+        open_progress_window: bool,
         main_window: AnyWindowHandle,
         main_app: WeakEntity<PosthazeApp>,
         cascade_idx: usize,
@@ -107,6 +109,7 @@ impl PreflightWindow {
                     url,
                     headers,
                     hints,
+                    open_progress_window,
                     main_window,
                     main_app,
                     window,
@@ -148,6 +151,7 @@ impl PreflightWindow {
         url: String,
         headers: Vec<(String, String)>,
         hints: PreflightHints,
+        open_progress_window: bool,
         main_window: AnyWindowHandle,
         main_app: WeakEntity<PosthazeApp>,
         window: &mut Window,
@@ -185,6 +189,7 @@ impl PreflightWindow {
             _appearance_subscription,
             probe_generation: 0,
             confirm_in_flight: false,
+            open_progress_window,
         };
         if this.hints.skip_probe {
             let suggested_filename = this
@@ -195,7 +200,7 @@ impl PreflightWindow {
                 .and_then(|n| n.to_str())
                 .filter(|s| !s.trim().is_empty())
                 .map(ToString::to_string)
-                .unwrap_or_else(|| fallback_filename_from_url_str(&url));
+                .unwrap_or_else(|| crate::workflow::fallback_filename_from_url_str(&url));
             let disambiguated_output_path = resolve_target_path(
                 &this.settings.default_output_dir,
                 &suggested_filename,
@@ -706,6 +711,7 @@ impl PreflightWindow {
         };
         let rx = self.bridge.execute(cmd);
         let main_app = self.main_app.clone();
+        let open_progress_window = self.open_progress_window;
         cx.spawn(async move |_, cx| {
             if let Ok(Ok(res)) = rx.await {
                 let created_id = res.created_id;
@@ -718,10 +724,13 @@ impl PreflightWindow {
                             total_bytes,
                         });
                     }
-                    if let Some(id) = created_id
-                        && (start_immediately || app.queue.selected_id.is_none())
-                    {
-                        app.select_and_reveal_download(id, cx);
+                    if let Some(id) = created_id {
+                        if start_immediately || app.queue.selected_id.is_none() {
+                            app.select_and_reveal_download(id.clone(), cx);
+                        }
+                        if open_progress_window {
+                            app.open_progress_window(id, cx);
+                        }
                     }
                     app.status_banner = None;
                     app.refresh_from_engine(cx);
@@ -994,12 +1003,14 @@ impl Render for PreflightWindow {
         let entity_toggle_cat = cx.entity().clone();
         let entity_pick_cat = cx.entity().clone();
         let entity_toggle_headers = cx.entity().clone();
+        let entity_toggle_progress_win = cx.entity().clone();
 
         let card = render_preflight_card(
             &self.state,
             cx,
             show_add_paused,
             self.settings.auto_categorize_folders,
+            self.open_progress_window,
             PreflightCallbacks {
                 on_close: std::rc::Rc::new(|window, _| {
                     window.remove_window();
@@ -1141,6 +1152,12 @@ impl Render for PreflightWindow {
                             win.sync_height(window);
                             cx.notify();
                         }
+                    });
+                }),
+                on_toggle_progress_window: std::rc::Rc::new(move |_, cx| {
+                    entity_toggle_progress_win.update(cx, |win, cx| {
+                        win.open_progress_window = !win.open_progress_window;
+                        cx.notify();
                     });
                 }),
             },
@@ -1286,14 +1303,4 @@ impl Render for PreflightWindow {
             .child(card)
             .when_some(overwrite_overlay, |el, overlay| el.child(overlay))
     }
-}
-
-fn fallback_filename_from_url_str(raw_url: &str) -> String {
-    raw_url
-        .split('?')
-        .next()
-        .and_then(|path| path.rsplit('/').next())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("download.bin")
-        .to_string()
 }

@@ -279,6 +279,7 @@ pub struct DownloadRowView {
     pub created_at: i64,
     pub updated_at: i64,
     pub category_id: Option<String>,
+    pub speed_limit_kib: u64,
 }
 
 impl DownloadRowView {
@@ -344,6 +345,7 @@ impl DownloadRowView {
             created_at: record.created_at,
             updated_at: record.updated_at,
             category_id: record.category_id.clone(),
+            speed_limit_kib: record.speed_limit_kib,
         }
     }
 
@@ -1162,6 +1164,15 @@ impl Default for QueueProjectionCache {
     }
 }
 
+/// Outcome of applying `AutoStart` UI preferences after a `Download` is created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutoStartUiOutcome {
+    /// Whether the newly created `Download` row was selected.
+    pub selected: bool,
+    /// Whether the bottom inspector transitioned from collapsed to expanded.
+    pub expanded_inspector: bool,
+}
+
 /// Headless state and decision controller for the `Download` `Queue` UI.
 #[derive(Debug)]
 pub struct QueueController {
@@ -1630,6 +1641,32 @@ impl QueueController {
         self.selection_anchor = Some(id);
     }
 
+    /// Applies `AutoStart` row-selection and inspector-expansion preferences after a `Download`
+    /// is created.
+    pub fn apply_auto_start_ui_options(
+        &mut self,
+        id: DownloadId,
+        inspector_collapsed: &mut bool,
+    ) -> AutoStartUiOutcome {
+        let selected = if self.settings.auto_workflow_select_row {
+            self.select_single(id);
+            true
+        } else {
+            false
+        };
+        let expanded_inspector =
+            if self.settings.auto_workflow_open_inspector && *inspector_collapsed {
+                *inspector_collapsed = false;
+                true
+            } else {
+                false
+            };
+        AutoStartUiOutcome {
+            selected,
+            expanded_inspector,
+        }
+    }
+
     /// Clears all active row selections and the range anchor.
     pub fn clear_selection(&mut self) {
         self.selected_id = None;
@@ -1873,6 +1910,7 @@ mod tests {
             updated_at: created_at,
             category_id: None,
             speed_telemetry: None,
+            speed_limit_kib: 0,
         }
     }
 
@@ -2737,5 +2775,53 @@ mod tests {
         assert_eq!(format_duration_hms(0), "00:00");
         assert_eq!(format_duration_hms(65), "01:05");
         assert_eq!(format_duration_hms(3661), "01:01:01");
+    }
+
+    #[test]
+    fn apply_auto_start_ui_options_respects_selection_and_inspector_flags() {
+        let mut ctrl = QueueController::default();
+        let existing_id = DownloadId::new();
+        let new_id = DownloadId::new();
+        ctrl.select_single(existing_id.clone());
+
+        // When select_row = false and open_inspector = false, selection and inspector stay untouched.
+        ctrl.settings.auto_workflow_select_row = false;
+        ctrl.settings.auto_workflow_open_inspector = false;
+        let mut inspector_collapsed = true;
+        let outcome = ctrl.apply_auto_start_ui_options(new_id.clone(), &mut inspector_collapsed);
+        assert_eq!(
+            outcome,
+            AutoStartUiOutcome {
+                selected: false,
+                expanded_inspector: false,
+            }
+        );
+        assert_eq!(ctrl.selected_id, Some(existing_id));
+        assert!(inspector_collapsed);
+
+        // When select_row = true and open_inspector = true, new row is selected and inspector expands.
+        ctrl.settings.auto_workflow_select_row = true;
+        ctrl.settings.auto_workflow_open_inspector = true;
+        let outcome = ctrl.apply_auto_start_ui_options(new_id.clone(), &mut inspector_collapsed);
+        assert_eq!(
+            outcome,
+            AutoStartUiOutcome {
+                selected: true,
+                expanded_inspector: true,
+            }
+        );
+        assert_eq!(ctrl.selected_id, Some(new_id.clone()));
+        assert!(!inspector_collapsed);
+
+        // If inspector is already expanded, expanded_inspector is false (no redundant animation).
+        let outcome_again = ctrl.apply_auto_start_ui_options(new_id, &mut inspector_collapsed);
+        assert_eq!(
+            outcome_again,
+            AutoStartUiOutcome {
+                selected: true,
+                expanded_inspector: false,
+            }
+        );
+        assert!(!inspector_collapsed);
     }
 }

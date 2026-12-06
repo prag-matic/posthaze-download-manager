@@ -54,3 +54,9 @@ A deduplicated list of recently confirmed `Download` output directories persiste
 
 ### Download Category
 A user-customizable routing rule (`DownloadCategory`, persisted in SQLite `download_categories`) pairing normalized file extensions and host/URL wildcard patterns with a destination folder and optional per-category last-selected folder memory (`General` serves as the catch-all fallback).
+
+### Download Workflow
+The user-configured admission flow (`DownloadWorkflow`: `Preflight`, `AutoStart`, or `ProgressWindow`) selected globally in `Settings` with optional per-source overrides (`WorkflowSource::BrowserCapture` and `WorkflowSource::ManualAdd`) governing how incoming URLs enter Posthaze.
+
+### Download Progress Window
+A dedicated, cascaded per-`Download` desktop window (`DownloadProgressWindow`, deduplicated by `DownloadId`) displaying summary telemetry, live throughput and per-`Segment` status (**Status & Connections**), per-`Download` bandwidth throttling (**Speed Limiter**), post-completion automation (**Options on Completion**), and target path/HTTP metadata/`Integrity Checksum` verification (**Details & Checksums**).

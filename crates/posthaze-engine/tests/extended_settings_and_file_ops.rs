@@ -60,6 +60,14 @@ async fn extended_settings_round_trip_and_categorize_helpers() {
         ui_close_to_tray: false,
         launch_on_startup: true,
         auto_check_updates: false,
+        default_workflow: posthaze_engine::DownloadWorkflow::ProgressWindow,
+        browser_capture_workflow: Some(posthaze_engine::DownloadWorkflow::AutoStart),
+        manual_add_workflow: Some(posthaze_engine::DownloadWorkflow::Preflight),
+        auto_workflow_start_paused: true,
+        auto_workflow_focus_main_window: true,
+        auto_workflow_select_row: false,
+        auto_workflow_open_inspector: true,
+        progress_window_close_on_complete: true,
     };
 
     {

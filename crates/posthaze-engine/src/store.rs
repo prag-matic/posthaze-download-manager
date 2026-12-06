@@ -19,15 +19,16 @@ use crate::model::{
 };
 use crate::probe::ProbeResult;
 use crate::{
-    CollisionPolicy, DeleteDefaultAction, DownloadId, DownloadRequest, DownloadState, EngineError,
-    FailureKind, ProxyMode, Settings, TableDensity,
+    CollisionPolicy, DeleteDefaultAction, DownloadId, DownloadRequest, DownloadState,
+    DownloadWorkflow, EngineError, FailureKind, ProxyMode, Settings, TableDensity,
 };
 
 const DOWNLOAD_SELECT_COLUMNS: &str = "
     id, url, final_url, output_dir, output_path, part_path, state,
     content_length, supports_ranges, etag, last_modified,
     max_workers, sync_on_complete, request_headers, bytes_downloaded,
-    error_message, created_at, updated_at, category_id, speed_telemetry
+    error_message, created_at, updated_at, category_id, speed_telemetry,
+    speed_limit_kib
 ";
 
 /// Runs embedded SQLite migrations, reconciling line-ending checksum mismatches on existing
@@ -92,6 +93,8 @@ pub struct DownloadRecord {
     pub category_id: Option<String>,
     /// Persisted throughput curve and peak/average speed telemetry, if recorded.
     pub speed_telemetry: Option<PersistedSpeedTelemetry>,
+    /// Per-`Download` bandwidth limit in KiB/s (`0` = unlimited).
+    pub speed_limit_kib: u64,
 }
 
 impl DownloadRecord {
@@ -210,8 +213,9 @@ impl DownloadStore {
         sqlx::query(
             "INSERT INTO downloads (
                 id, url, output_dir, output_path, state, max_workers, sync_on_complete,
-                request_headers, bytes_downloaded, created_at, updated_at, category_id
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+                request_headers, bytes_downloaded, created_at, updated_at, category_id,
+                speed_limit_kib
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)",
         )
         .bind(id.as_str())
         .bind(&request.url)
@@ -224,9 +228,27 @@ impl DownloadStore {
         .bind(now)
         .bind(now)
         .bind(request.category_id.as_deref())
+        .bind(request.speed_limit_kib as i64)
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Updates a `Download`'s persisted per-`Download` speed limit in KiB/s (`0` = unlimited).
+    pub(crate) async fn set_download_speed_limit(
+        &self,
+        id: &DownloadId,
+        limit_kib: u64,
+    ) -> Result<bool, EngineError> {
+        let res = sqlx::query(
+            "UPDATE downloads SET speed_limit_kib = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(limit_kib as i64)
+        .bind(unix_now())
+        .bind(id.as_str())
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
     }
 
     /// Updates a `Download`'s state and `updated_at` timestamp.
@@ -937,7 +959,10 @@ impl DownloadStore {
                     ui_show_toolbar_labels, ui_show_scrollbar_minimap,
                     ui_show_titlebar_telemetry, ui_start_sidebar_collapsed, ui_accent_override,
                     ui_lock_file_extension, ui_close_to_tray, launch_on_startup,
-                    auto_check_updates
+                    auto_check_updates, default_workflow, browser_capture_workflow,
+                    manual_add_workflow, auto_workflow_start_paused,
+                    auto_workflow_focus_main_window, auto_workflow_select_row,
+                    auto_workflow_open_inspector, progress_window_close_on_complete
              FROM settings WHERE id = 1",
         )
         .fetch_one(&self.pool)
@@ -1008,6 +1033,22 @@ impl DownloadStore {
         let ui_close_to_tray = row.try_get::<i64, _>("ui_close_to_tray")? != 0;
         let launch_on_startup = row.try_get::<i64, _>("launch_on_startup")? != 0;
         let auto_check_updates = row.try_get::<i64, _>("auto_check_updates")? != 0;
+        let default_workflow =
+            DownloadWorkflow::from_db(&row.try_get::<String, _>("default_workflow")?);
+        let browser_capture_workflow = row
+            .try_get::<Option<String>, _>("browser_capture_workflow")?
+            .and_then(|s| DownloadWorkflow::from_str_opt(&s));
+        let manual_add_workflow = row
+            .try_get::<Option<String>, _>("manual_add_workflow")?
+            .and_then(|s| DownloadWorkflow::from_str_opt(&s));
+        let auto_workflow_start_paused = row.try_get::<i64, _>("auto_workflow_start_paused")? != 0;
+        let auto_workflow_focus_main_window =
+            row.try_get::<i64, _>("auto_workflow_focus_main_window")? != 0;
+        let auto_workflow_select_row = row.try_get::<i64, _>("auto_workflow_select_row")? != 0;
+        let auto_workflow_open_inspector =
+            row.try_get::<i64, _>("auto_workflow_open_inspector")? != 0;
+        let progress_window_close_on_complete =
+            row.try_get::<i64, _>("progress_window_close_on_complete")? != 0;
 
         Ok(Settings {
             default_output_dir: PathBuf::from(dir_str),
@@ -1048,6 +1089,14 @@ impl DownloadStore {
             ui_close_to_tray,
             launch_on_startup,
             auto_check_updates,
+            default_workflow,
+            browser_capture_workflow,
+            manual_add_workflow,
+            auto_workflow_start_paused,
+            auto_workflow_focus_main_window,
+            auto_workflow_select_row,
+            auto_workflow_open_inspector,
+            progress_window_close_on_complete,
         })
     }
 
@@ -1092,7 +1141,15 @@ impl DownloadStore {
                  ui_lock_file_extension = ?,
                  ui_close_to_tray = ?,
                  launch_on_startup = ?,
-                 auto_check_updates = ?
+                 auto_check_updates = ?,
+                 default_workflow = ?,
+                 browser_capture_workflow = ?,
+                 manual_add_workflow = ?,
+                 auto_workflow_start_paused = ?,
+                 auto_workflow_focus_main_window = ?,
+                 auto_workflow_select_row = ?,
+                 auto_workflow_open_inspector = ?,
+                 progress_window_close_on_complete = ?
              WHERE id = 1",
         )
         .bind(settings.default_output_dir.to_string_lossy().into_owned())
@@ -1133,6 +1190,18 @@ impl DownloadStore {
         .bind(i64::from(settings.ui_close_to_tray))
         .bind(i64::from(settings.launch_on_startup))
         .bind(i64::from(settings.auto_check_updates))
+        .bind(settings.default_workflow.as_str())
+        .bind(
+            settings
+                .browser_capture_workflow
+                .map(DownloadWorkflow::as_str),
+        )
+        .bind(settings.manual_add_workflow.map(DownloadWorkflow::as_str))
+        .bind(i64::from(settings.auto_workflow_start_paused))
+        .bind(i64::from(settings.auto_workflow_focus_main_window))
+        .bind(i64::from(settings.auto_workflow_select_row))
+        .bind(i64::from(settings.auto_workflow_open_inspector))
+        .bind(i64::from(settings.progress_window_close_on_complete))
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -1500,6 +1569,10 @@ fn row_to_record(row: SqliteRow) -> Result<DownloadRecord, EngineError> {
         speed_telemetry: row
             .try_get::<Option<String>, _>("speed_telemetry")?
             .and_then(|raw| PersistedSpeedTelemetry::decode(&raw)),
+        speed_limit_kib: u64::try_from(
+            row.try_get::<i64, _>("speed_limit_kib").unwrap_or(0),
+        )
+        .unwrap_or(0),
     })
 }
 

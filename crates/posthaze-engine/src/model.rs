@@ -263,6 +263,8 @@ pub struct DownloadRequest {
     pub preflight_probe: Option<PreflightInfo>,
     /// Optional resolved [`DownloadCategory`] identifier associated with this `Download`.
     pub category_id: Option<String>,
+    /// Per-`Download` bandwidth limit in KiB/s (`0` = unlimited).
+    pub speed_limit_kib: u64,
 }
 
 impl DownloadRequest {
@@ -280,6 +282,7 @@ impl DownloadRequest {
             probe_via_get: false,
             preflight_probe: None,
             category_id: None,
+            speed_limit_kib: 0,
         }
     }
 }
@@ -775,6 +778,53 @@ impl TableDensity {
     }
 }
 
+/// Workflow used when admitting a new `Download` URL into Posthaze.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DownloadWorkflow {
+    /// Open the `Pre-Flight` probe and confirmation window before enqueuing into the `Queue`.
+    #[default]
+    Preflight,
+    /// Skip `Pre-Flight`, resolve destination automatically, and start/enqueue directly in the main UI.
+    AutoStart,
+    /// Open `Pre-Flight` to confirm destination and `Worker` count, then transition to a dedicated progress window.
+    ProgressWindow,
+}
+
+impl DownloadWorkflow {
+    /// Returns the persisted database string representation.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Preflight => "preflight",
+            Self::AutoStart => "auto_start",
+            Self::ProgressWindow => "progress_window",
+        }
+    }
+
+    /// Parses an optional persisted workflow identifier, returning `None` for unrecognized values.
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "preflight" => Some(Self::Preflight),
+            "auto_start" => Some(Self::AutoStart),
+            "progress_window" => Some(Self::ProgressWindow),
+            _ => None,
+        }
+    }
+
+    /// Parses a persisted workflow identifier, defaulting to [`DownloadWorkflow::Preflight`].
+    pub fn from_db(s: &str) -> Self {
+        Self::from_str_opt(s).unwrap_or_default()
+    }
+}
+
+/// Entry-point source of an incoming `Download` URL used for per-source workflow overrides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkflowSource {
+    /// URL received via `Browser Capture` IPC from the browser extension.
+    BrowserCapture,
+    /// URL entered manually via the Add URL window, toolbar input, clipboard paste, or drop.
+    ManualAdd,
+}
+
 /// Persisted application configuration for [`DownloadEngine`](crate::DownloadEngine).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -854,6 +904,22 @@ pub struct Settings {
     pub launch_on_startup: bool,
     /// Whether Posthaze checks GitHub Releases for a newer version at startup and every 24 hours.
     pub auto_check_updates: bool,
+    /// Global default [`DownloadWorkflow`] used when no per-source override is set.
+    pub default_workflow: DownloadWorkflow,
+    /// Optional [`DownloadWorkflow`] override for `Browser Capture` URLs (`None` = follow default).
+    pub browser_capture_workflow: Option<DownloadWorkflow>,
+    /// Optional [`DownloadWorkflow`] override for manual URL entry (`None` = follow default).
+    pub manual_add_workflow: Option<DownloadWorkflow>,
+    /// Whether `DownloadWorkflow::AutoStart` enqueues new `Download`s in `Paused` state instead of starting immediately.
+    pub auto_workflow_start_paused: bool,
+    /// Whether `DownloadWorkflow::AutoStart` restores and focuses the main window when a `Download` is added.
+    pub auto_workflow_focus_main_window: bool,
+    /// Whether `DownloadWorkflow::AutoStart` selects the newly added `Download` row in the main `Queue` table.
+    pub auto_workflow_select_row: bool,
+    /// Whether `DownloadWorkflow::AutoStart` expands the bottom byte-map inspector when a `Download` is added.
+    pub auto_workflow_open_inspector: bool,
+    /// Default checked state for *Close window when done* in newly opened `DownloadProgressWindow`s.
+    pub progress_window_close_on_complete: bool,
 }
 
 impl Default for Settings {
@@ -897,11 +963,29 @@ impl Default for Settings {
             ui_close_to_tray: true,
             launch_on_startup: false,
             auto_check_updates: true,
+            default_workflow: DownloadWorkflow::Preflight,
+            browser_capture_workflow: None,
+            manual_add_workflow: None,
+            auto_workflow_start_paused: false,
+            auto_workflow_focus_main_window: false,
+            auto_workflow_select_row: true,
+            auto_workflow_open_inspector: false,
+            progress_window_close_on_complete: false,
         }
     }
 }
 
 impl Settings {
+    /// Resolves the effective [`DownloadWorkflow`] for `source`, preferring any per-source
+    /// override over [`Settings::default_workflow`].
+    pub fn effective_workflow(&self, source: WorkflowSource) -> DownloadWorkflow {
+        match source {
+            WorkflowSource::BrowserCapture => self.browser_capture_workflow,
+            WorkflowSource::ManualAdd => self.manual_add_workflow,
+        }
+        .unwrap_or(self.default_workflow)
+    }
+
     /// Validates engine-level `Settings` invariants before persisting or applying them.
     pub fn validate(&self) -> Result<(), EngineError> {
         if self.max_workers == 0 {
