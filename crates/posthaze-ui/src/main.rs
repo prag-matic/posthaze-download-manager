@@ -56,7 +56,7 @@ use posthaze_engine::{
 };
 
 use crate::assets::{BRAND_LOGO_SVG, PosthazeAssets};
-use crate::bridge::{EngineBridge, EngineCommand, EngineSnapshot};
+use crate::bridge::{CommandOutcome, EngineBridge, EngineCommand, EngineSnapshot};
 use crate::context_menu::ContextMenuAction;
 use crate::curl_parser::parse_url_or_curl;
 use crate::inspector::{InspectorCallbacks, render_inspector};
@@ -77,7 +77,7 @@ use crate::platform_hooks::{
 use crate::add_url_window::{AddUrlWindow, AddUrlWindowHandle};
 use crate::preflight_window::PreflightWindow;
 use crate::progress_window::{
-    DownloadProgressWindow, ProgressWindowHandle, ProgressWindowRegistry, RegistryLookup,
+    DownloadProgressWindow, ProgressWindowHandle, ProgressWindowRegistry,
 };
 use crate::settings_modal::SettingsTab;
 use crate::settings_window::{SettingsWindow, SettingsWindowHandle};
@@ -89,9 +89,7 @@ use crate::view_model::{
     SortDirection, ToastEvent, UiEffect, apply_magnetic_detent, compute_layout_profile, compute_status_bar_telemetry,
     derive_display_filename, resolve_inspector_drag, resolve_keyboard_action, resolve_sidebar_drag,
 };
-use crate::workflow::{
-    WorkflowRoute, build_skip_probe_preflight_info, resolve_auto_start_plan, resolve_workflow_route,
-};
+use crate::workflow::{WorkflowRoute, dispatch_auto_start_workflow, resolve_workflow_route};
 
 fn push_toast_to_window(
     window_handle: AnyWindowHandle,
@@ -1122,13 +1120,22 @@ impl PosthazeApp {
                 );
             }
             WorkflowRoute::AutoStart => {
-                self.dispatch_auto_start_workflow(url, headers, hints, main_window, cx);
+                dispatch_auto_start_workflow(
+                    bridge,
+                    settings,
+                    categories,
+                    url,
+                    headers,
+                    hints,
+                    main_window,
+                    cx,
+                );
             }
         }
     }
 
     pub(crate) fn open_progress_window(&mut self, id: DownloadId, cx: &mut Context<Self>) {
-        if let RegistryLookup::Existing(handle) = self.progress_windows.begin_open(&id) {
+        if let Some(handle) = self.progress_windows.get(&id) {
             let activated = handle
                 .window
                 .update(cx, |_, window, _| {
@@ -1138,12 +1145,9 @@ impl PosthazeApp {
             if activated {
                 return;
             }
-            self.progress_windows.remove(&id);
         }
 
-        let RegistryLookup::New { cascade_idx } = self.progress_windows.begin_open(&id) else {
-            return;
-        };
+        let cascade_idx = self.progress_windows.remove_and_allocate(&id);
         self.load_segments_for(id.clone(), cx);
         if let Some(handle) =
             DownloadProgressWindow::open(id.clone(), cascade_idx, cx.entity().downgrade(), cx)
@@ -1192,135 +1196,34 @@ impl PosthazeApp {
         }
     }
 
-    fn dispatch_auto_start_workflow(
+    pub(crate) fn set_status_banner(&mut self, banner: Option<String>, cx: &mut Context<Self>) {
+        self.status_banner = banner;
+        cx.notify();
+    }
+
+    pub(crate) fn apply_auto_start_outcome(
         &mut self,
-        url: String,
-        headers: Vec<(String, String)>,
-        hints: preflight_window::PreflightHints,
-        main_window: AnyWindowHandle,
+        outcome: CommandOutcome,
         cx: &mut Context<Self>,
     ) {
-        let bridge = self.bridge.clone();
-        let settings = self.queue.settings.clone();
-        let categories = self.queue.categories.clone();
-
-        cx.spawn(async move |this, cx| {
-            let info = if hints.skip_probe {
-                build_skip_probe_preflight_info(
-                    &url,
-                    &hints,
-                    &settings.default_output_dir,
-                    settings.collision_policy,
-                )
-            } else {
-                let probe_res = bridge
-                    .probe(
-                        url.clone(),
-                        settings.default_output_dir.clone(),
-                        headers.clone(),
-                    )
-                    .await;
-                match probe_res {
-                    Ok(Ok(info)) => info,
-                    Ok(Err(err)) => {
-                        let _ = this.update(cx, |app, cx| {
-                            app.status_banner = Some(format!("Auto-Start probe failed: {err}"));
-                            cx.notify();
-                        });
-                        return;
-                    }
-                    Err(_) => {
-                        let _ = this.update(cx, |app, cx| {
-                            app.status_banner =
-                                Some("Auto-Start probe worker channel closed.".to_string());
-                            cx.notify();
-                        });
-                        return;
-                    }
-                }
-            };
-
-            let conflict_urls = vec![info.final_url.clone(), info.original_url.clone()];
-            let conflict = bridge
-                .check_confirm_conflicts(
-                    conflict_urls,
-                    Some(info.suggested_filename.clone()),
-                    info.content_length,
-                    None,
-                )
-                .await
-                .ok()
-                .and_then(Result::ok);
-            let reserved = conflict
-                .as_ref()
-                .map(|c| c.reserved_paths.as_slice())
-                .unwrap_or(&[]);
-
-            let plan = resolve_auto_start_plan(
-                info,
-                headers,
-                &hints,
-                &settings,
-                &categories,
-                reserved,
-            );
-            let cmd = if plan.start_immediately {
-                EngineCommand::Start {
-                    request: plan.request,
-                }
-            } else {
-                EngineCommand::EnqueuePaused {
-                    request: plan.request,
-                }
-            };
-
-            let outcome = match bridge.execute(cmd).await {
-                Ok(Ok(outcome)) => outcome,
-                Ok(Err(err)) => {
-                    let _ = this.update(cx, |app, cx| {
-                        app.status_banner = Some(err.to_string());
-                        cx.notify();
-                    });
-                    return;
-                }
-                Err(_) => {
-                    let _ = this.update(cx, |app, cx| {
-                        app.status_banner = Some("Engine bridge channel closed".to_string());
-                        cx.notify();
-                    });
-                    return;
-                }
-            };
-
-            if settings.auto_workflow_focus_main_window {
-                let _ = cx.update_window(main_window, |_, window, cx| {
-                    let palette = cx.chrono().palette;
-                    show_window_from_tray(window, palette.backdrop, palette.tone);
-                });
+        if self.queue.settings.auto_workflow_focus_main_window {
+            self.set_window_hidden(false, cx);
+        }
+        if let Some(id) = outcome.created_id.clone() {
+            let ui_outcome = self
+                .queue
+                .apply_auto_start_ui_options(id.clone(), &mut self.inspector_collapsed);
+            if ui_outcome.selected {
+                self.load_segments_for(id, cx);
             }
-
-            let _ = this.update(cx, |app, cx| {
-                if app.queue.settings.auto_workflow_focus_main_window {
-                    app.set_window_hidden(false, cx);
-                }
-                if let Some(id) = outcome.created_id.clone() {
-                    let ui_outcome = app
-                        .queue
-                        .apply_auto_start_ui_options(id.clone(), &mut app.inspector_collapsed);
-                    if ui_outcome.selected {
-                        app.load_segments_for(id, cx);
-                    }
-                    if ui_outcome.expanded_inspector {
-                        app.motion
-                            .animate_inspector(COLLAPSED_INSPECTOR_HEIGHT, app.inspector_height);
-                        app.ensure_motion_loop(cx);
-                    }
-                }
-                app.status_banner = None;
-                app.apply_snapshot(outcome.snapshot, cx);
-            });
-        })
-        .detach();
+            if ui_outcome.expanded_inspector {
+                self.motion
+                    .animate_inspector(COLLAPSED_INSPECTOR_HEIGHT, self.inspector_height);
+                self.ensure_motion_loop(cx);
+            }
+        }
+        self.status_banner = None;
+        self.apply_snapshot(outcome.snapshot, cx);
     }
 
     fn dispatch_download_request(
