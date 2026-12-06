@@ -775,6 +775,53 @@ impl TableDensity {
     }
 }
 
+/// Workflow used when admitting a new `Download` URL into Posthaze.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DownloadWorkflow {
+    /// Open the `Pre-Flight` probe and confirmation window before enqueuing into the `Queue`.
+    #[default]
+    Preflight,
+    /// Skip `Pre-Flight`, resolve destination automatically, and start/enqueue directly in the main UI.
+    AutoStart,
+    /// Open `Pre-Flight` to confirm destination and `Worker` count, then transition to a dedicated progress window.
+    ProgressWindow,
+}
+
+impl DownloadWorkflow {
+    /// Returns the persisted database string representation.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Preflight => "preflight",
+            Self::AutoStart => "auto_start",
+            Self::ProgressWindow => "progress_window",
+        }
+    }
+
+    /// Parses an optional persisted workflow identifier, returning `None` for unrecognized values.
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "preflight" => Some(Self::Preflight),
+            "auto_start" => Some(Self::AutoStart),
+            "progress_window" => Some(Self::ProgressWindow),
+            _ => None,
+        }
+    }
+
+    /// Parses a persisted workflow identifier, defaulting to [`DownloadWorkflow::Preflight`].
+    pub fn from_db(s: &str) -> Self {
+        Self::from_str_opt(s).unwrap_or_default()
+    }
+}
+
+/// Entry-point source of an incoming `Download` URL used for per-source workflow overrides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkflowSource {
+    /// URL received via `Browser Capture` IPC from the browser extension.
+    BrowserCapture,
+    /// URL entered manually via the Add URL window, toolbar input, clipboard paste, or drop.
+    ManualAdd,
+}
+
 /// Persisted application configuration for [`DownloadEngine`](crate::DownloadEngine).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -854,6 +901,12 @@ pub struct Settings {
     pub launch_on_startup: bool,
     /// Whether Posthaze checks GitHub Releases for a newer version at startup and every 24 hours.
     pub auto_check_updates: bool,
+    /// Global default [`DownloadWorkflow`] used when no per-source override is set.
+    pub default_workflow: DownloadWorkflow,
+    /// Optional [`DownloadWorkflow`] override for `Browser Capture` URLs (`None` = follow default).
+    pub browser_capture_workflow: Option<DownloadWorkflow>,
+    /// Optional [`DownloadWorkflow`] override for manual URL entry (`None` = follow default).
+    pub manual_add_workflow: Option<DownloadWorkflow>,
 }
 
 impl Default for Settings {
@@ -897,11 +950,24 @@ impl Default for Settings {
             ui_close_to_tray: true,
             launch_on_startup: false,
             auto_check_updates: true,
+            default_workflow: DownloadWorkflow::Preflight,
+            browser_capture_workflow: None,
+            manual_add_workflow: None,
         }
     }
 }
 
 impl Settings {
+    /// Resolves the effective [`DownloadWorkflow`] for `source`, preferring any per-source
+    /// override over [`Settings::default_workflow`].
+    pub fn effective_workflow(&self, source: WorkflowSource) -> DownloadWorkflow {
+        match source {
+            WorkflowSource::BrowserCapture => self.browser_capture_workflow,
+            WorkflowSource::ManualAdd => self.manual_add_workflow,
+        }
+        .unwrap_or(self.default_workflow)
+    }
+
     /// Validates engine-level `Settings` invariants before persisting or applying them.
     pub fn validate(&self) -> Result<(), EngineError> {
         if self.max_workers == 0 {

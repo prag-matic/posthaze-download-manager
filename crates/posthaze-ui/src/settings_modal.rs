@@ -31,8 +31,8 @@ use gpui_kit::component::{Icon, Theme};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use posthaze_engine::{
-    CollisionPolicy, DeleteDefaultAction, DownloadCategory, GENERAL_CATEGORY_ID, ProxyMode,
-    Settings, TableDensity, default_builtin_categories, effective_category_dir,
+    CollisionPolicy, DeleteDefaultAction, DownloadCategory, DownloadWorkflow, GENERAL_CATEGORY_ID,
+    ProxyMode, Settings, TableDensity, default_builtin_categories, effective_category_dir,
     find_extension_conflicts, normalize_extension_list, normalize_pattern_list, resolve_category,
 };
 
@@ -142,6 +142,9 @@ pub(crate) struct SettingsDraft {
     pub ui_close_to_tray: bool,
     pub launch_on_startup: bool,
     pub auto_check_updates: bool,
+    pub default_workflow: DownloadWorkflow,
+    pub browser_capture_workflow: Option<DownloadWorkflow>,
+    pub manual_add_workflow: Option<DownloadWorkflow>,
 }
 
 impl SettingsDraft {
@@ -184,6 +187,9 @@ impl SettingsDraft {
             ui_close_to_tray: settings.ui_close_to_tray,
             launch_on_startup: settings.launch_on_startup,
             auto_check_updates: settings.auto_check_updates,
+            default_workflow: settings.default_workflow,
+            browser_capture_workflow: settings.browser_capture_workflow,
+            manual_add_workflow: settings.manual_add_workflow,
         }
     }
 
@@ -268,6 +274,9 @@ impl SettingsDraft {
             ui_close_to_tray: self.ui_close_to_tray,
             launch_on_startup: self.launch_on_startup,
             auto_check_updates: self.auto_check_updates,
+            default_workflow: self.default_workflow,
+            browser_capture_workflow: self.browser_capture_workflow,
+            manual_add_workflow: self.manual_add_workflow,
         };
         settings.validate().map_err(|e| e.to_string())?;
         Ok(settings)
@@ -606,6 +615,11 @@ impl SettingsModalState {
             }
             SettingsAction::SetCollisionPolicy(policy) => self.draft.collision_policy = policy,
             SettingsAction::SetDeleteDefault(def) => self.draft.delete_action_default = def,
+            SettingsAction::SetDefaultWorkflow(wf) => self.draft.default_workflow = wf,
+            SettingsAction::SetBrowserCaptureWorkflow(wf) => {
+                self.draft.browser_capture_workflow = wf;
+            }
+            SettingsAction::SetManualAddWorkflow(wf) => self.draft.manual_add_workflow = wf,
             SettingsAction::SetZoom(zoom) => self.draft.ui_zoom_percent = zoom,
             SettingsAction::ToggleSyncOnComplete => {
                 self.draft.sync_on_complete = !self.draft.sync_on_complete;
@@ -911,6 +925,9 @@ pub(crate) enum SettingsAction {
     SetSpeedPreset(u64),
     SetCollisionPolicy(CollisionPolicy),
     SetDeleteDefault(DeleteDefaultAction),
+    SetDefaultWorkflow(DownloadWorkflow),
+    SetBrowserCaptureWorkflow(Option<DownloadWorkflow>),
+    SetManualAddWorkflow(Option<DownloadWorkflow>),
     SetZoom(u16),
     SetTheme(String),
     ToggleSyncOnComplete,
@@ -1748,6 +1765,89 @@ where
         .flex()
         .flex_col()
         .gap(px(8.0))
+        .child(settings_section(
+            "Workflows",
+            vec![
+                setting_row(
+                    "Default Download Workflow",
+                    "Choose how new URLs are handled by default when added to Posthaze.",
+                    {
+                        let act = on_action.clone();
+                        SegmentedControl::new("settings-default-workflow")
+                            .sm()
+                            .accessibility_label("Default Download Workflow")
+                            .items([
+                                SegmentItem::new("wf-preflight", "Pre-Flight"),
+                                SegmentItem::new("wf-auto", "Auto-Start"),
+                                SegmentItem::new("wf-progress", "Progress Window"),
+                            ])
+                            .selected_index(preset_to_index(
+                                &DOWNLOAD_WORKFLOWS,
+                                &state.draft.default_workflow,
+                            ))
+                            .on_select(move |idx, window, cx| {
+                                if let Some(wf) = preset_from_index(&DOWNLOAD_WORKFLOWS, idx) {
+                                    act(SettingsAction::SetDefaultWorkflow(wf), window, cx);
+                                }
+                            })
+                    },
+                    cx,
+                ),
+                setting_row(
+                    "Browser Capture Workflow",
+                    "Optional workflow override for downloads intercepted from a browser extension.",
+                    {
+                        let act = on_action.clone();
+                        SegmentedControl::new("settings-browser-workflow")
+                            .sm()
+                            .accessibility_label("Browser Capture Workflow")
+                            .items([
+                                SegmentItem::new("bwf-default", "Follow Default"),
+                                SegmentItem::new("bwf-preflight", "Pre-Flight"),
+                                SegmentItem::new("bwf-auto", "Auto-Start"),
+                                SegmentItem::new("bwf-progress", "Progress Window"),
+                            ])
+                            .selected_index(preset_to_index(
+                                &WORKFLOW_OVERRIDES,
+                                &state.draft.browser_capture_workflow,
+                            ))
+                            .on_select(move |idx, window, cx| {
+                                if let Some(ov) = preset_from_index(&WORKFLOW_OVERRIDES, idx) {
+                                    act(SettingsAction::SetBrowserCaptureWorkflow(ov), window, cx);
+                                }
+                            })
+                    },
+                    cx,
+                ),
+                setting_row(
+                    "Manual Add Workflow",
+                    "Optional workflow override for URLs entered via Add URL, toolbar, or paste.",
+                    {
+                        let act = on_action.clone();
+                        SegmentedControl::new("settings-manual-workflow")
+                            .sm()
+                            .accessibility_label("Manual Add Workflow")
+                            .items([
+                                SegmentItem::new("mwf-default", "Follow Default"),
+                                SegmentItem::new("mwf-preflight", "Pre-Flight"),
+                                SegmentItem::new("mwf-auto", "Auto-Start"),
+                                SegmentItem::new("mwf-progress", "Progress Window"),
+                            ])
+                            .selected_index(preset_to_index(
+                                &WORKFLOW_OVERRIDES,
+                                &state.draft.manual_add_workflow,
+                            ))
+                            .on_select(move |idx, window, cx| {
+                                if let Some(ov) = preset_from_index(&WORKFLOW_OVERRIDES, idx) {
+                                    act(SettingsAction::SetManualAddWorkflow(ov), window, cx);
+                                }
+                            })
+                    },
+                    cx,
+                ),
+            ],
+            cx,
+        ))
         .child(settings_section(
             "Storage & Pre-Flight",
             vec![
@@ -3124,6 +3224,17 @@ const COLLISION_POLICIES: [CollisionPolicy; 3] = [
     CollisionPolicy::Overwrite,
     CollisionPolicy::Ask,
 ];
+const DOWNLOAD_WORKFLOWS: [DownloadWorkflow; 3] = [
+    DownloadWorkflow::Preflight,
+    DownloadWorkflow::AutoStart,
+    DownloadWorkflow::ProgressWindow,
+];
+const WORKFLOW_OVERRIDES: [Option<DownloadWorkflow>; 4] = [
+    None,
+    Some(DownloadWorkflow::Preflight),
+    Some(DownloadWorkflow::AutoStart),
+    Some(DownloadWorkflow::ProgressWindow),
+];
 const DELETE_DEFAULT_ACTIONS: [DeleteDefaultAction; 3] = [
     DeleteDefaultAction::Ask,
     DeleteDefaultAction::Remove,
@@ -3196,13 +3307,13 @@ fn mica_fallback_status_note(
 mod tests {
     use super::{
         AUTO_RETRY_MAX, AUTO_RETRY_MIN, COLLISION_POLICIES, CONCURRENT_MIN,
-        DELETE_DEFAULT_ACTIONS, SPEED_LIMIT_MIN, SettingsDraft, SettingsTab, TABLE_DENSITIES,
-        WORKERS_MAX, WORKERS_MIN, mica_fallback_status_note, preset_from_index, preset_to_index,
-        proxy_mode_label, visible_columns_from_indices, visible_columns_to_indices,
-        zoom_percent_from_index, zoom_percent_to_index,
+        DELETE_DEFAULT_ACTIONS, DOWNLOAD_WORKFLOWS, SPEED_LIMIT_MIN, SettingsDraft, SettingsTab,
+        TABLE_DENSITIES, WORKFLOW_OVERRIDES, WORKERS_MAX, WORKERS_MIN, mica_fallback_status_note,
+        preset_from_index, preset_to_index, proxy_mode_label, visible_columns_from_indices,
+        visible_columns_to_indices, zoom_percent_from_index, zoom_percent_to_index,
     };
     use chronophoto_ui::platform::MicaFallbackReason;
-    use posthaze_engine::{ProxyMode, Settings};
+    use posthaze_engine::{DownloadWorkflow, ProxyMode, Settings};
 
     #[test]
     fn mica_fallback_status_note_only_shows_for_mica_presets_when_unavailable() {
@@ -3233,6 +3344,38 @@ mod tests {
                     "expected status note for {mica_id} with {reason:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn settings_draft_round_trips_workflow_fields_and_presets() {
+        let defaults = Settings::default();
+        let mut draft = SettingsDraft::from_settings(&defaults);
+        assert_eq!(draft.default_workflow, DownloadWorkflow::Preflight);
+        assert_eq!(draft.browser_capture_workflow, None);
+        assert_eq!(draft.manual_add_workflow, None);
+
+        draft.default_workflow = DownloadWorkflow::AutoStart;
+        draft.browser_capture_workflow = Some(DownloadWorkflow::ProgressWindow);
+        draft.manual_add_workflow = Some(DownloadWorkflow::Preflight);
+        let parsed = draft.into_settings().expect("valid workflow draft");
+        assert_eq!(parsed.default_workflow, DownloadWorkflow::AutoStart);
+        assert_eq!(
+            parsed.browser_capture_workflow,
+            Some(DownloadWorkflow::ProgressWindow)
+        );
+        assert_eq!(
+            parsed.manual_add_workflow,
+            Some(DownloadWorkflow::Preflight)
+        );
+
+        for wf in DOWNLOAD_WORKFLOWS {
+            let idx = preset_to_index(&DOWNLOAD_WORKFLOWS, &wf).expect("workflow preset index");
+            assert_eq!(preset_from_index(&DOWNLOAD_WORKFLOWS, idx), Some(wf));
+        }
+        for ov in WORKFLOW_OVERRIDES {
+            let idx = preset_to_index(&WORKFLOW_OVERRIDES, &ov).expect("override preset index");
+            assert_eq!(preset_from_index(&WORKFLOW_OVERRIDES, idx), Some(ov));
         }
     }
 

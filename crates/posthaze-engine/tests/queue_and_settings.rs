@@ -5,7 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use posthaze_engine::{DownloadEngine, DownloadRequest, DownloadState, EngineError, Settings};
+use posthaze_engine::{
+    DownloadEngine, DownloadRequest, DownloadState, DownloadWorkflow, EngineError, Settings,
+    WorkflowSource,
+};
 use tempfile::tempdir;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{Mutex, Notify};
@@ -53,6 +56,77 @@ async fn settings_persist_across_engine_reopen_and_validate_bounds() {
     assert_eq!(
         reopened.get_settings().await.unwrap().default_output_dir,
         PathBuf::from(&custom_dir)
+    );
+}
+
+#[tokio::test]
+async fn workflow_settings_persist_across_reopen_and_resolve_precedence() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("state.db");
+
+    let engine = DownloadEngine::open(&db_path).await.unwrap();
+    let defaults = engine.get_settings().await.unwrap();
+    assert_eq!(defaults.default_workflow, DownloadWorkflow::Preflight);
+    assert_eq!(defaults.browser_capture_workflow, None);
+    assert_eq!(defaults.manual_add_workflow, None);
+    assert_eq!(
+        defaults.effective_workflow(WorkflowSource::BrowserCapture),
+        DownloadWorkflow::Preflight
+    );
+    assert_eq!(
+        defaults.effective_workflow(WorkflowSource::ManualAdd),
+        DownloadWorkflow::Preflight
+    );
+
+    let updated = Settings {
+        default_workflow: DownloadWorkflow::AutoStart,
+        browser_capture_workflow: Some(DownloadWorkflow::ProgressWindow),
+        manual_add_workflow: None,
+        ..defaults
+    };
+    assert_eq!(
+        updated.effective_workflow(WorkflowSource::BrowserCapture),
+        DownloadWorkflow::ProgressWindow
+    );
+    assert_eq!(
+        updated.effective_workflow(WorkflowSource::ManualAdd),
+        DownloadWorkflow::AutoStart
+    );
+
+    engine.update_settings(updated.clone()).await.unwrap();
+    drop(engine);
+
+    let reopened = DownloadEngine::open(&db_path).await.unwrap();
+    let loaded = reopened.get_settings().await.unwrap();
+    assert_eq!(loaded, updated);
+    assert_eq!(
+        loaded.effective_workflow(WorkflowSource::BrowserCapture),
+        DownloadWorkflow::ProgressWindow
+    );
+    assert_eq!(
+        loaded.effective_workflow(WorkflowSource::ManualAdd),
+        DownloadWorkflow::AutoStart
+    );
+
+    let updated_2 = Settings {
+        default_workflow: DownloadWorkflow::AutoStart,
+        browser_capture_workflow: None,
+        manual_add_workflow: Some(DownloadWorkflow::Preflight),
+        ..loaded
+    };
+    reopened.update_settings(updated_2.clone()).await.unwrap();
+    drop(reopened);
+
+    let reopened_2 = DownloadEngine::open(&db_path).await.unwrap();
+    let loaded_2 = reopened_2.get_settings().await.unwrap();
+    assert_eq!(loaded_2, updated_2);
+    assert_eq!(
+        loaded_2.effective_workflow(WorkflowSource::BrowserCapture),
+        DownloadWorkflow::AutoStart
+    );
+    assert_eq!(
+        loaded_2.effective_workflow(WorkflowSource::ManualAdd),
+        DownloadWorkflow::Preflight
     );
 }
 

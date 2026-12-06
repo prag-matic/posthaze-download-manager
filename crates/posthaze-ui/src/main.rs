@@ -25,6 +25,7 @@ mod table;
 mod tray;
 mod updater;
 mod view_model;
+mod workflow;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -50,7 +51,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use posthaze_engine::{
     DeleteDefaultAction, DeleteFileMode, DownloadId, DownloadRequest, DownloadState, EngineEvent,
-    SegmentProgress, default_db_path, default_logs_dir,
+    SegmentProgress, WorkflowSource, default_db_path, default_logs_dir,
 };
 
 use crate::assets::{BRAND_LOGO_SVG, PosthazeAssets};
@@ -84,6 +85,7 @@ use crate::view_model::{
     SortDirection, ToastEvent, UiEffect, apply_magnetic_detent, compute_layout_profile, compute_status_bar_telemetry,
     derive_display_filename, resolve_inspector_drag, resolve_keyboard_action, resolve_sidebar_drag,
 };
+use crate::workflow::{WorkflowRoute, resolve_workflow_route};
 
 fn push_toast_to_window(
     window_handle: AnyWindowHandle,
@@ -774,7 +776,6 @@ impl PosthazeApp {
     fn start_ipc_listener(&self, cx: &mut Context<Self>) {
         let mut rx = ipc::start_named_pipe_server(self.bridge.runtime());
         let window_handle = self.window_handle;
-        let bridge = self.bridge.clone();
         cx.spawn(async move |this, cx| {
             while let Some(cmd) = rx.recv().await {
                 match cmd {
@@ -788,7 +789,6 @@ impl PosthazeApp {
                         });
                     }
                     ipc::PipeCommand::Enqueue(req) => {
-                        let bridge_for_win = bridge.clone();
                         let main_app = this.clone();
                         cx.update(|cx| {
                             let target_label = req
@@ -800,17 +800,6 @@ impl PosthazeApp {
                                 cx,
                                 browser_capture_toast(&target_label).into_toast_item(),
                             );
-                            let (settings, categories, cascade) = main_app
-                                .update(cx, |app, _| {
-                                    let idx = app.next_probe_cascade;
-                                    app.next_probe_cascade = app.next_probe_cascade.wrapping_add(1);
-                                    (
-                                        app.queue.settings.clone(),
-                                        app.queue.categories.clone(),
-                                        idx,
-                                    )
-                                })
-                                .unwrap_or_default();
                             let hints = preflight_window::PreflightHints {
                                 filename: req.filename,
                                 total_bytes: req.total_bytes.filter(|b| *b > 0),
@@ -819,18 +808,16 @@ impl PosthazeApp {
                                 original_url: req.original_url,
                                 source_page_url: req.source_page_url,
                             };
-                            PreflightWindow::open(
-                                bridge_for_win,
-                                settings,
-                                categories,
-                                req.url,
-                                req.headers,
-                                hints,
-                                window_handle,
-                                main_app,
-                                cascade,
-                                cx,
-                            );
+                            let _ = main_app.update(cx, |app, cx| {
+                                app.dispatch_url_with_workflow(
+                                    WorkflowSource::BrowserCapture,
+                                    req.url,
+                                    req.headers,
+                                    hints,
+                                    window_handle,
+                                    cx,
+                                );
+                            });
                         });
                     }
                 }
@@ -1071,29 +1058,59 @@ impl PosthazeApp {
         cx: &mut Context<Self>,
     ) {
         self.status_banner = None;
-        let cascade_idx = self.next_probe_cascade;
-        self.next_probe_cascade = self.next_probe_cascade.wrapping_add(1);
-        let bridge = self.bridge.clone();
-        let settings = self.queue.settings.clone();
-        let categories = self.queue.categories.clone();
         let main_window = window.window_handle();
-        let main_app = cx.entity().downgrade();
-        PreflightWindow::open(
-            bridge,
-            settings,
-            categories,
+        self.dispatch_url_with_workflow(
+            WorkflowSource::ManualAdd,
             url,
             headers,
             preflight_window::PreflightHints::default(),
             main_window,
-            main_app,
-            cascade_idx,
             cx,
         );
         self.url_input.update(cx, |state, cx| {
             state.set_value(String::new(), window, cx);
         });
         cx.notify();
+    }
+
+    fn dispatch_url_with_workflow(
+        &mut self,
+        source: WorkflowSource,
+        url: String,
+        headers: Vec<(String, String)>,
+        hints: preflight_window::PreflightHints,
+        main_window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let route = resolve_workflow_route(&self.queue.settings, source);
+        let cascade_idx = self.next_probe_cascade;
+        self.next_probe_cascade = self.next_probe_cascade.wrapping_add(1);
+        let bridge = self.bridge.clone();
+        let settings = self.queue.settings.clone();
+        let categories = self.queue.categories.clone();
+        let main_app = cx.entity().downgrade();
+
+        match route {
+            WorkflowRoute::Preflight {
+                open_progress_window_on_start: _,
+            }
+            | WorkflowRoute::AutoStart => {
+                // `AutoStart` background dispatch lands in Ticket 02 and `ProgressWindow`
+                // transition wiring lands in Ticket 03; until then, route through Pre-Flight.
+                PreflightWindow::open(
+                    bridge,
+                    settings,
+                    categories,
+                    url,
+                    headers,
+                    hints,
+                    main_window,
+                    main_app,
+                    cascade_idx,
+                    cx,
+                );
+            }
+        }
     }
 
     fn dispatch_download_request(
