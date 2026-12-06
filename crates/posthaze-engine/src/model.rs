@@ -907,6 +907,14 @@ pub struct Settings {
     pub browser_capture_workflow: Option<DownloadWorkflow>,
     /// Optional [`DownloadWorkflow`] override for manual URL entry (`None` = follow default).
     pub manual_add_workflow: Option<DownloadWorkflow>,
+    /// Whether `DownloadWorkflow::AutoStart` enqueues new `Download`s in `Paused` state instead of starting immediately.
+    pub auto_workflow_start_paused: bool,
+    /// Whether `DownloadWorkflow::AutoStart` restores and focuses the main window when a `Download` is added.
+    pub auto_workflow_focus_main_window: bool,
+    /// Whether `DownloadWorkflow::AutoStart` selects the newly added `Download` row in the main `Queue` table.
+    pub auto_workflow_select_row: bool,
+    /// Whether `DownloadWorkflow::AutoStart` expands the bottom byte-map inspector when a `Download` is added.
+    pub auto_workflow_open_inspector: bool,
 }
 
 impl Default for Settings {
@@ -953,6 +961,10 @@ impl Default for Settings {
             default_workflow: DownloadWorkflow::Preflight,
             browser_capture_workflow: None,
             manual_add_workflow: None,
+            auto_workflow_start_paused: false,
+            auto_workflow_focus_main_window: false,
+            auto_workflow_select_row: true,
+            auto_workflow_open_inspector: false,
         }
     }
 }

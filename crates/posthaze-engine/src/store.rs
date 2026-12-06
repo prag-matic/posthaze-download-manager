@@ -938,7 +938,9 @@ impl DownloadStore {
                     ui_show_titlebar_telemetry, ui_start_sidebar_collapsed, ui_accent_override,
                     ui_lock_file_extension, ui_close_to_tray, launch_on_startup,
                     auto_check_updates, default_workflow, browser_capture_workflow,
-                    manual_add_workflow
+                    manual_add_workflow, auto_workflow_start_paused,
+                    auto_workflow_focus_main_window, auto_workflow_select_row,
+                    auto_workflow_open_inspector
              FROM settings WHERE id = 1",
         )
         .fetch_one(&self.pool)
@@ -1017,6 +1019,12 @@ impl DownloadStore {
         let manual_add_workflow = row
             .try_get::<Option<String>, _>("manual_add_workflow")?
             .and_then(|s| DownloadWorkflow::from_str_opt(&s));
+        let auto_workflow_start_paused = row.try_get::<i64, _>("auto_workflow_start_paused")? != 0;
+        let auto_workflow_focus_main_window =
+            row.try_get::<i64, _>("auto_workflow_focus_main_window")? != 0;
+        let auto_workflow_select_row = row.try_get::<i64, _>("auto_workflow_select_row")? != 0;
+        let auto_workflow_open_inspector =
+            row.try_get::<i64, _>("auto_workflow_open_inspector")? != 0;
 
         Ok(Settings {
             default_output_dir: PathBuf::from(dir_str),
@@ -1060,6 +1068,10 @@ impl DownloadStore {
             default_workflow,
             browser_capture_workflow,
             manual_add_workflow,
+            auto_workflow_start_paused,
+            auto_workflow_focus_main_window,
+            auto_workflow_select_row,
+            auto_workflow_open_inspector,
         })
     }
 
@@ -1107,7 +1119,11 @@ impl DownloadStore {
                  auto_check_updates = ?,
                  default_workflow = ?,
                  browser_capture_workflow = ?,
-                 manual_add_workflow = ?
+                 manual_add_workflow = ?,
+                 auto_workflow_start_paused = ?,
+                 auto_workflow_focus_main_window = ?,
+                 auto_workflow_select_row = ?,
+                 auto_workflow_open_inspector = ?
              WHERE id = 1",
         )
         .bind(settings.default_output_dir.to_string_lossy().into_owned())
@@ -1155,6 +1171,10 @@ impl DownloadStore {
                 .map(DownloadWorkflow::as_str),
         )
         .bind(settings.manual_add_workflow.map(DownloadWorkflow::as_str))
+        .bind(i64::from(settings.auto_workflow_start_paused))
+        .bind(i64::from(settings.auto_workflow_focus_main_window))
+        .bind(i64::from(settings.auto_workflow_select_row))
+        .bind(i64::from(settings.auto_workflow_open_inspector))
         .execute(&self.pool)
         .await?;
         Ok(())

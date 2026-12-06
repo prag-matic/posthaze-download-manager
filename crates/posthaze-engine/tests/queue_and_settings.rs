@@ -69,6 +69,10 @@ async fn workflow_settings_persist_across_reopen_and_resolve_precedence() {
     assert_eq!(defaults.default_workflow, DownloadWorkflow::Preflight);
     assert_eq!(defaults.browser_capture_workflow, None);
     assert_eq!(defaults.manual_add_workflow, None);
+    assert!(!defaults.auto_workflow_start_paused);
+    assert!(!defaults.auto_workflow_focus_main_window);
+    assert!(defaults.auto_workflow_select_row);
+    assert!(!defaults.auto_workflow_open_inspector);
     assert_eq!(
         defaults.effective_workflow(WorkflowSource::BrowserCapture),
         DownloadWorkflow::Preflight
@@ -82,6 +86,10 @@ async fn workflow_settings_persist_across_reopen_and_resolve_precedence() {
         default_workflow: DownloadWorkflow::AutoStart,
         browser_capture_workflow: Some(DownloadWorkflow::ProgressWindow),
         manual_add_workflow: None,
+        auto_workflow_start_paused: true,
+        auto_workflow_focus_main_window: true,
+        auto_workflow_select_row: false,
+        auto_workflow_open_inspector: true,
         ..defaults
     };
     assert_eq!(
