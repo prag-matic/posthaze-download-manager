@@ -1158,9 +1158,29 @@ impl PosthazeApp {
 
     fn notify_progress_window(&self, id: &DownloadId, cx: &mut App) {
         if let Some(handle) = self.progress_windows.get(id) {
-            let _ = handle.entity.update(cx, |_, cx| {
-                cx.notify();
-            });
+            let completed_path = self
+                .queue
+                .row_by_id(id)
+                .filter(|r| r.state == DownloadState::Completed)
+                .map(|r| r.output_path.clone());
+            if let Some(output_path) = completed_path {
+                let entity = handle.entity.clone();
+                let _ = handle.window.update(cx, |_, window, cx| {
+                    let _ = entity.update(cx, |win, cx| {
+                        win.apply_completion_check(
+                            DownloadState::Completed,
+                            output_path,
+                            window,
+                            cx,
+                        );
+                        cx.notify();
+                    });
+                });
+            } else {
+                let _ = handle.entity.update(cx, |_, cx| {
+                    cx.notify();
+                });
+            }
         }
     }
 
