@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Posthaze Download Manager
+Comment=Fast multi-segment download manager
+Exec=posthaze-ui %u
+Icon=posthaze
+Terminal=false
+Categories=Network;FileTransfer;
+StartupWMClass=posthaze-ui

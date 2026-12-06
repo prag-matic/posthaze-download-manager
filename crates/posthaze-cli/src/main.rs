@@ -16,7 +16,7 @@ use crate::bench_server::{BenchServerConfig, parse_byte_size, start_bench_server
 #[derive(Parser)]
 #[command(name = "posthaze", about = "Posthaze Download Manager CLI")]
 struct Cli {
-    /// Path to the SQLite persistence database (defaults to %LOCALAPPDATA%\posthaze\state.db).
+    /// Path to the SQLite persistence database (defaults to the platform data directory).
     #[arg(long, global = true, value_name = "PATH")]
     db: Option<PathBuf>,
     #[command(subcommand)]

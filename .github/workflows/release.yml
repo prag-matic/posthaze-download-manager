@@ -203,3 +203,167 @@ jobs:
             dist/*.sig
             dist/*.zip
             dist/SHA256SUMS.txt
+
+  release-linux:
+    name: Build Linux .tar.gz, .deb, and AppImage
+    needs: release-windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libssl-dev \
+            pkg-config \
+            libdbus-1-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            dpkg-dev \
+            libfuse2
+
+      - name: Resolve release version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            ver="${GITHUB_REF_NAME#v}"
+          else
+            ver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
+          fi
+          echo "RELEASE_VERSION=$ver" >> "$GITHUB_ENV"
+
+      - name: Verify documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run test suite
+        run: cargo test --workspace
+
+      - name: Build release binaries
+        run: cargo build --release --workspace
+
+      - name: Package portable .tar.gz
+        run: |
+          mkdir -p dist
+          staging="dist/posthaze-${RELEASE_VERSION}-linux-x64"
+          mkdir -p "$staging"
+          cp target/release/posthaze-ui "$staging/"
+          cp target/release/posthaze-cli "$staging/"
+          touch "$staging/posthaze.portable"
+          cp packaging/linux/posthaze.desktop "$staging/"
+          cp "assets/App Icon/App Icon 256x256.png" "$staging/posthaze.png"
+          cp -r extensions "$staging/extensions"
+          tar -C dist -czf "dist/posthaze-${RELEASE_VERSION}-linux-x64.tar.gz" "posthaze-${RELEASE_VERSION}-linux-x64"
+          rm -rf "$staging"
+
+      - name: Package .deb
+        run: |
+          deb_root="dist/deb-staging"
+          mkdir -p "$deb_root/DEBIAN" \
+                   "$deb_root/usr/bin" \
+                   "$deb_root/usr/share/applications" \
+                   "$deb_root/usr/share/icons/hicolor/256x256/apps" \
+                   "$deb_root/usr/share/icons/hicolor/scalable/apps" \
+                   "$deb_root/usr/share/posthaze/extensions"
+          cp target/release/posthaze-ui "$deb_root/usr/bin/"
+          cp target/release/posthaze-cli "$deb_root/usr/bin/"
+          chmod 755 "$deb_root/usr/bin/posthaze-ui" "$deb_root/usr/bin/posthaze-cli"
+          cp packaging/linux/posthaze.desktop "$deb_root/usr/share/applications/posthaze.desktop"
+          cp "assets/App Icon/App Icon 256x256.png" "$deb_root/usr/share/icons/hicolor/256x256/apps/posthaze.png"
+          cp "assets/App Icon Flat SVG/App Icon Flat 256x256.svg" "$deb_root/usr/share/icons/hicolor/scalable/apps/posthaze.svg"
+          cp -r extensions/* "$deb_root/usr/share/posthaze/extensions/"
+
+          printf '%s\n' \
+            "Package: posthaze" \
+            "Version: ${RELEASE_VERSION}" \
+            "Section: net" \
+            "Priority: optional" \
+            "Architecture: amd64" \
+            "Maintainer: Posthaze Contributors <https://github.com/prag-matic/posthaze-download-manager>" \
+            "Depends: libc6, libdbus-1-3, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libwayland-client0, libvulkan1, xdg-utils" \
+            "Description: Fast multi-segment download manager built in Rust" \
+            " Multi-connection HTTP/HTTPS acceleration, crash-safe SQLite WAL resume," \
+            " and Chromium Native Messaging browser capture." \
+            > "$deb_root/DEBIAN/control"
+
+          dpkg-deb --build "$deb_root" "dist/posthaze_${RELEASE_VERSION}_amd64.deb"
+          rm -rf "$deb_root"
+
+      - name: Package AppImage
+        run: |
+          appdir="dist/Posthaze.AppDir"
+          mkdir -p "$appdir/usr/bin" \
+                   "$appdir/usr/share/applications" \
+                   "$appdir/usr/share/icons/hicolor/256x256/apps" \
+                   "$appdir/usr/share/posthaze/extensions"
+          cp target/release/posthaze-ui "$appdir/usr/bin/"
+          cp target/release/posthaze-cli "$appdir/usr/bin/"
+          chmod 755 "$appdir/usr/bin/posthaze-ui" "$appdir/usr/bin/posthaze-cli"
+          cp packaging/linux/posthaze.desktop "$appdir/posthaze.desktop"
+          cp packaging/linux/posthaze.desktop "$appdir/usr/share/applications/posthaze.desktop"
+          cp "assets/App Icon/App Icon 256x256.png" "$appdir/posthaze.png"
+          cp "assets/App Icon/App Icon 256x256.png" "$appdir/usr/share/icons/hicolor/256x256/apps/posthaze.png"
+          cp -r extensions/* "$appdir/usr/share/posthaze/extensions/"
+
+          printf '%s\n' \
+            '#!/usr/bin/env bash' \
+            'HERE="$(cd "$(dirname "$0")" && pwd)"' \
+            'export PATH="$HERE/usr/bin:$PATH"' \
+            'case "${1:-}" in' \
+            '  chrome-extension://*|moz-extension://*|native-host)' \
+            '    exec "$HERE/usr/bin/posthaze-cli" "$@"' \
+            '    ;;' \
+            '  *)' \
+            '    exec "$HERE/usr/bin/posthaze-ui" "$@"' \
+            '    ;;' \
+            'esac' \
+            > "$appdir/AppRun"
+          chmod 755 "$appdir/AppRun"
+
+          curl -fsSL -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x /tmp/appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool "$appdir" "dist/posthaze-${RELEASE_VERSION}-x86_64.AppImage"
+          rm -rf "$appdir"
+
+      - name: Generate Linux SHA-256 checksums
+        run: |
+          cd dist
+          sha256sum *.tar.gz *.deb *.AppImage > SHA256SUMS-linux.txt
+          sha256sum -c SHA256SUMS-linux.txt
+
+      - name: Upload dry-run artifacts (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: posthaze-${{ env.RELEASE_VERSION }}-linux-x64-dryrun
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.AppImage
+            dist/SHA256SUMS-linux.txt
+          retention-days: 7
+
+      - name: Publish Linux assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.AppImage
+            dist/SHA256SUMS-linux.txt

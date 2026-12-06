@@ -119,17 +119,17 @@ pub(crate) fn empty_table_state_spec(is_empty_queue: bool) -> EmptyTableStateSpe
         EmptyTableStateSpec {
             id: "downloads-empty-queue",
             heading: "No downloads in queue",
-            description: "Enter an HTTP or HTTPS URL above, or paste from clipboard",
+            description: "Add a URL (Ctrl+N), paste from clipboard (Ctrl+V), or drop a link here",
             icon: IconName::Download,
-            action_id: "empty-paste",
-            action_label: "Paste URL & Probe",
-            action_icon: IconName::ClipboardPaste,
+            action_id: "empty-add-url",
+            action_label: "Add URL",
+            action_icon: IconName::Plus,
         }
     } else {
         EmptyTableStateSpec {
             id: "downloads-empty-filtered",
             heading: "No matching downloads",
-            description: "Switch queue filter in the left rail or paste a new URL",
+            description: "Clear your search or switch filters in the sidebar",
             icon: IconName::Folder,
             action_id: "empty-show-all",
             action_label: "Show all downloads",
@@ -590,8 +590,8 @@ impl PosthazeApp {
                     .icon(spec.action_icon)
                     .label(spec.action_label)
                     .tone(GridTone::Surface)
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.paste_and_probe_from_clipboard(window, cx);
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.open_add_url_window(cx);
                     }))
             } else {
                 GridBoxedButton::new(spec.action_id)
@@ -1530,17 +1530,17 @@ mod tests {
         assert_eq!(queue_empty.heading, "No downloads in queue");
         assert_eq!(
             queue_empty.description,
-            "Enter an HTTP or HTTPS URL above, or paste from clipboard"
+            "Add a URL (Ctrl+N), paste from clipboard (Ctrl+V), or drop a link here"
         );
-        assert_eq!(queue_empty.action_id, "empty-paste");
-        assert_eq!(queue_empty.action_label, "Paste URL & Probe");
+        assert_eq!(queue_empty.action_id, "empty-add-url");
+        assert_eq!(queue_empty.action_label, "Add URL");
 
         let filtered_empty = empty_table_state_spec(false);
         assert_eq!(filtered_empty.id, "downloads-empty-filtered");
         assert_eq!(filtered_empty.heading, "No matching downloads");
         assert_eq!(
             filtered_empty.description,
-            "Switch queue filter in the left rail or paste a new URL"
+            "Clear your search or switch filters in the sidebar"
         );
         assert_eq!(filtered_empty.action_id, "empty-show-all");
         assert_eq!(filtered_empty.action_label, "Show all downloads");

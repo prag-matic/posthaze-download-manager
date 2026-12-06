@@ -8,25 +8,33 @@ pub(crate) const NATIVE_HOST_NAME: &str = "com.posthaze.host";
 /// Deterministic Extension ID derived from the RSA public `"key"` in `extensions/chrome/manifest.json`.
 pub(crate) const DEFAULT_UNPACKED_EXTENSION_ID: &str = "eiophahfcjidkfgdddgejjglglaopahi";
 
-/// Supported Chromium-based browsers on Windows for HKCU Native Messaging registration.
+/// Supported Chromium-based browsers for Native Messaging registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BrowserKind {
     Chrome,
+    #[cfg(target_os = "linux")]
+    Chromium,
     Edge,
     Brave,
 }
 
 impl BrowserKind {
+    #[cfg(target_os = "windows")]
     pub(crate) const ALL: [Self; 3] = [Self::Chrome, Self::Edge, Self::Brave];
+    #[cfg(not(target_os = "windows"))]
+    pub(crate) const ALL: [Self; 4] = [Self::Chrome, Self::Chromium, Self::Edge, Self::Brave];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Chrome => "Google Chrome",
+            #[cfg(target_os = "linux")]
+            Self::Chromium => "Chromium",
             Self::Edge => "Microsoft Edge",
             Self::Brave => "Brave Browser",
         }
     }
 
+    #[cfg(target_os = "windows")]
     pub(crate) fn hkcu_subkey(self) -> &'static str {
         match self {
             Self::Chrome => r"Software\Google\Chrome\NativeMessagingHosts\com.posthaze.host",
@@ -36,6 +44,57 @@ impl BrowserKind {
             }
         }
     }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn linux_config_relpath(self) -> &'static str {
+        match self {
+            Self::Chrome => "google-chrome",
+            Self::Chromium => "chromium",
+            Self::Edge => "microsoft-edge",
+            Self::Brave => "BraveSoftware/Brave-Browser",
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn linux_sandbox_relpaths(self) -> &'static [&'static str] {
+        match self {
+            Self::Chrome => &[".var/app/com.google.Chrome/config/google-chrome"],
+            Self::Chromium => &[
+                "snap/chromium/common/chromium",
+                ".var/app/org.chromium.Chromium/config/chromium",
+            ],
+            Self::Edge => &[".var/app/com.microsoft.Edge/config/microsoft-edge"],
+            Self::Brave => &[".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser"],
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_xdg_config_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_native_messaging_dirs(browser: BrowserKind) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(cfg) = linux_xdg_config_dir() {
+        dirs.push(
+            cfg.join(browser.linux_config_relpath())
+                .join("NativeMessagingHosts"),
+        );
+    }
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        for rel in browser.linux_sandbox_relpaths() {
+            let profile_root = home.join(rel);
+            if profile_root.is_dir() {
+                dirs.push(profile_root.join("NativeMessagingHosts"));
+            }
+        }
+    }
+    dirs
 }
 
 /// Normalizes and validates a Chromium Extension ID into a `chrome-extension://<id>/` origin.
@@ -78,8 +137,18 @@ pub(crate) fn build_native_host_manifest_json(
         .map_err(|err| format!("Failed to serialize host manifest: {err}"))
 }
 
-/// Resolves the `posthaze-cli.exe` binary located alongside the running desktop executable.
+/// Resolves the `posthaze-cli` binary located alongside the running desktop executable
+/// (or the outer `$APPIMAGE` wrapper when running inside a Linux AppImage).
 pub(crate) fn resolve_cli_executable() -> Result<PathBuf, String> {
+    #[cfg(target_os = "linux")]
+    if let Some(appimage) = std::env::var_os("APPIMAGE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+    {
+        return Ok(appimage);
+    }
+
     let current = std::env::current_exe()
         .map_err(|err| format!("Could not resolve current executable: {err}"))?;
     let exe_dir = current
@@ -133,7 +202,13 @@ fn is_browser_registered(browser: BrowserKind) -> bool {
         };
         status == 0 && size > std::mem::size_of::<u16>() as u32
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux_native_messaging_dirs(browser)
+            .into_iter()
+            .any(|dir| dir.join("com.posthaze.host.json").is_file())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = browser;
         false
@@ -155,8 +230,38 @@ pub(crate) fn register_native_host(
 
     let manifest_path = data_dir.join("com.posthaze.host.json");
     let manifest_json = build_native_host_manifest_json(cli_exe, extension_id)?;
-    std::fs::write(&manifest_path, manifest_json)
+    std::fs::write(&manifest_path, &manifest_json)
         .map_err(|err| format!("Could not write {}: {err}", manifest_path.display()))?;
+
+    #[cfg(target_os = "linux")]
+    {
+        let mut any_installed = false;
+        for browser in BrowserKind::ALL {
+            for hosts_dir in linux_native_messaging_dirs(browser) {
+                if hosts_dir.parent().is_some_and(Path::is_dir) {
+                    std::fs::create_dir_all(&hosts_dir).map_err(|err| {
+                        format!("Could not create {}: {err}", hosts_dir.display())
+                    })?;
+                    let target = hosts_dir.join("com.posthaze.host.json");
+                    std::fs::write(&target, &manifest_json)
+                        .map_err(|err| format!("Could not write {}: {err}", target.display()))?;
+                    any_installed = true;
+                }
+            }
+        }
+        if !any_installed {
+            for browser in [BrowserKind::Chrome, BrowserKind::Chromium] {
+                if let Some(hosts_dir) = linux_native_messaging_dirs(browser).into_iter().next() {
+                    std::fs::create_dir_all(&hosts_dir).map_err(|err| {
+                        format!("Could not create {}: {err}", hosts_dir.display())
+                    })?;
+                    let target = hosts_dir.join("com.posthaze.host.json");
+                    std::fs::write(&target, &manifest_json)
+                        .map_err(|err| format!("Could not write {}: {err}", target.display()))?;
+                }
+            }
+        }
+    }
 
     #[cfg(target_os = "windows")]
     {

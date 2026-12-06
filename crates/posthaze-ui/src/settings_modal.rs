@@ -359,7 +359,12 @@ impl SettingsModalState {
             st
         });
         let cmd_path_input = cx.new(|cx| {
-            let mut st = InputState::new(window, cx).placeholder("C:\\Path\\To\\Program.exe");
+            let placeholder = if cfg!(windows) {
+                "C:\\Path\\To\\Program.exe"
+            } else {
+                "/usr/bin/program"
+            };
+            let mut st = InputState::new(window, cx).placeholder(placeholder);
             st.set_value(draft.cmd_path.clone(), window, cx);
             st
         });
@@ -1432,8 +1437,16 @@ where
                 ),
                 toggle_row(
                     "settings-launch-startup",
-                    "Launch at Windows Sign-In",
-                    "Start Posthaze minimized in the System Tray when you sign in to Windows.",
+                    if cfg!(windows) {
+                        "Launch at Windows Sign-In"
+                    } else {
+                        "Launch at Login"
+                    },
+                    if cfg!(windows) {
+                        "Start Posthaze minimized in the System Tray when you sign in to Windows."
+                    } else {
+                        "Start Posthaze minimized in the System Tray when you log in."
+                    },
                     state.draft.launch_on_startup,
                     SettingsAction::ToggleLaunchOnStartup,
                     cx,
@@ -2266,7 +2279,7 @@ where
             .accessibility_label("Proxy Mode")
             .options([
                 SelectOption::new(ProxyMode::System, proxy_mode_label(ProxyMode::System))
-                    .description("Use OS / Windows proxy settings"),
+                    .description("Use operating system proxy settings"),
                 SelectOption::new(ProxyMode::None, proxy_mode_label(ProxyMode::None))
                     .description("Connect directly without a proxy"),
                 SelectOption::new(ProxyMode::Manual, proxy_mode_label(ProxyMode::Manual))
@@ -2679,6 +2692,7 @@ where
 
     let reg_act = on_action.clone();
     let refresh_act = on_action.clone();
+    #[cfg(target_os = "windows")]
     let defender_act = on_action.clone();
 
     let mut browser_rows = vec![
@@ -2750,30 +2764,29 @@ where
         );
     }
 
-    let mut hook_rows = vec![
-        toggle_row(
-            "cmd-enabled",
-            "Run Program on Finish",
-            "Automatically run an antivirus scanner or script after each download completes.",
-            state.draft.completion_cmd_enabled,
-            SettingsAction::ToggleCompletionCmd,
-            cx,
-            on_action,
-        ),
-        setting_row(
-            "Antivirus Preset",
-            "Fill Program Path and Arguments with Windows Defender defaults.",
-            GridBoxedButton::new("settings-defender-preset")
-                .md()
-                .icon(IconName::ShieldCheck)
-                .label("Use Windows Defender")
-                .tone(GridTone::Chrome)
-                .on_click(move |_, window, cx| {
-                    defender_act(SettingsAction::ApplyDefenderPreset, window, cx);
-                }),
-            cx,
-        ),
-    ];
+    let mut hook_rows = vec![toggle_row(
+        "cmd-enabled",
+        "Run Program on Finish",
+        "Automatically run an antivirus scanner or script after each download completes.",
+        state.draft.completion_cmd_enabled,
+        SettingsAction::ToggleCompletionCmd,
+        cx,
+        on_action,
+    )];
+    #[cfg(target_os = "windows")]
+    hook_rows.push(setting_row(
+        "Antivirus Preset",
+        "Fill Program Path and Arguments with Windows Defender defaults.",
+        GridBoxedButton::new("settings-defender-preset")
+            .md()
+            .icon(IconName::ShieldCheck)
+            .label("Use Windows Defender")
+            .tone(GridTone::Chrome)
+            .on_click(move |_, window, cx| {
+                defender_act(SettingsAction::ApplyDefenderPreset, window, cx);
+            }),
+        cx,
+    ));
     if state.draft.completion_cmd_enabled {
         hook_rows.push(stacked_row(
             div()
@@ -2836,9 +2849,9 @@ where
         ),
         UpdateState::Available(info) => (
             accent,
-            if is_portable {
+            if is_portable || !cfg!(target_os = "windows") {
                 format!(
-                    "Posthaze v{} is available. Portable builds update manually from GitHub Releases.",
+                    "Posthaze v{} is available. Download the latest release from GitHub Releases.",
                     info.version
                 )
             } else {
@@ -2895,7 +2908,11 @@ where
                     .h(px(30.0))
                     .icon(IconName::FolderOpen)
                     .label("Open Logs Folder")
-                    .tooltip("Open the diagnostic logs directory in Windows Explorer")
+                    .tooltip(if cfg!(windows) {
+                        "Open the diagnostic logs directory in Windows Explorer"
+                    } else {
+                        "Open the diagnostic logs directory in the file manager"
+                    })
                     .tone(GridTone::Chrome)
                     .on_click(move |_, window, cx| {
                         act_logs(SettingsAction::OpenLogsFolder, window, cx)
@@ -2988,6 +3005,7 @@ where
                                 .when_some(
                                     available.as_ref().filter(|_| {
                                         !is_portable
+                                            && cfg!(target_os = "windows")
                                             && matches!(update_state, UpdateState::Available(_))
                                     }),
                                     |el, info| {
@@ -3016,7 +3034,7 @@ where
                                 .when_some(available.as_ref(), |el, info| {
                                     let act = on_action.clone();
                                     let url = info.notes_url.clone();
-                                    let label = if is_portable {
+                                    let label = if is_portable || !cfg!(target_os = "windows") {
                                         "Download from GitHub"
                                     } else {
                                         "Release Notes"
@@ -3073,7 +3091,7 @@ where
             vec![
                 setting_row(
                     "Posthaze Download Manager",
-                    "Multi-connection HTTP/HTTPS download manager for Windows.",
+                    "Multi-connection HTTP/HTTPS download manager for desktop.",
                     GridBadge::new(concat!("v", env!("CARGO_PKG_VERSION"))).tone(BadgeTone::Muted),
                     cx,
                 ),

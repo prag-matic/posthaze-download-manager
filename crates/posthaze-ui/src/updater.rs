@@ -163,42 +163,79 @@ pub(crate) fn parse_release(
         return Ok(None);
     }
 
-    let setup = payload
-        .assets
-        .iter()
-        .find(|a| a.name.ends_with("-windows-x64-setup.exe"))
-        .ok_or_else(|| "Release is missing the Windows setup installer asset".to_string())?;
-    let expected_sig = format!("{}.sig", setup.name);
-    let sig = payload
-        .assets
-        .iter()
-        .find(|a| a.name == expected_sig)
-        .ok_or_else(|| format!("Release is missing signature asset '{expected_sig}'"))?;
-    let sums = payload
-        .assets
-        .iter()
-        .find(|a| a.name == "SHA256SUMS.txt")
-        .ok_or_else(|| "Release is missing SHA256SUMS.txt".to_string())?;
+    #[cfg(target_os = "windows")]
+    let (setup_name, setup_url, sig_url, sums_url) = {
+        let setup = payload
+            .assets
+            .iter()
+            .find(|a| a.name.ends_with("-windows-x64-setup.exe"))
+            .ok_or_else(|| "Release is missing the Windows setup installer asset".to_string())?;
+        let expected_sig = format!("{}.sig", setup.name);
+        let sig = payload
+            .assets
+            .iter()
+            .find(|a| a.name == expected_sig)
+            .ok_or_else(|| format!("Release is missing signature asset '{expected_sig}'"))?;
+        let sums = payload
+            .assets
+            .iter()
+            .find(|a| a.name == "SHA256SUMS.txt")
+            .ok_or_else(|| "Release is missing SHA256SUMS.txt".to_string())?;
 
-    if enforce_url_prefix {
-        for url in [
-            &setup.browser_download_url,
-            &sig.browser_download_url,
-            &sums.browser_download_url,
-        ] {
-            if !url.starts_with(ALLOWED_ASSET_PREFIX) {
-                return Err(format!("Untrusted release asset URL: {url}"));
+        if enforce_url_prefix {
+            for url in [
+                &setup.browser_download_url,
+                &sig.browser_download_url,
+                &sums.browser_download_url,
+            ] {
+                if !url.starts_with(ALLOWED_ASSET_PREFIX) {
+                    return Err(format!("Untrusted release asset URL: {url}"));
+                }
             }
         }
-    }
+        (
+            setup.name.clone(),
+            setup.browser_download_url.clone(),
+            sig.browser_download_url.clone(),
+            sums.browser_download_url.clone(),
+        )
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    let (setup_name, setup_url, sig_url, sums_url) = {
+        let archive = payload
+            .assets
+            .iter()
+            .find(|a| a.name.ends_with("-linux-x64.tar.gz"));
+        if enforce_url_prefix {
+            if let Some(asset) = archive {
+                if !asset.browser_download_url.starts_with(ALLOWED_ASSET_PREFIX) {
+                    return Err(format!(
+                        "Untrusted release asset URL: {}",
+                        asset.browser_download_url
+                    ));
+                }
+            }
+        }
+        (
+            archive
+                .map(|a| a.name.clone())
+                .unwrap_or_else(|| format!("posthaze-{version}-linux-x64.tar.gz")),
+            archive
+                .map(|a| a.browser_download_url.clone())
+                .unwrap_or_default(),
+            String::new(),
+            String::new(),
+        )
+    };
 
     Ok(Some(ReleaseInfo {
         version,
         notes_url: payload.html_url,
-        setup_name: setup.name.clone(),
-        setup_url: setup.browser_download_url.clone(),
-        sig_url: sig.browser_download_url.clone(),
-        sums_url: sums.browser_download_url.clone(),
+        setup_name,
+        setup_url,
+        sig_url,
+        sums_url,
     }))
 }
 
@@ -533,6 +570,7 @@ mod tests {
     fn sample_release_json(tag: &str, draft: bool, prerelease: bool, base_url: &str) -> Vec<u8> {
         let ver = tag.trim_start_matches('v');
         let setup_name = format!("posthaze-{ver}-windows-x64-setup.exe");
+        let linux_name = format!("posthaze-{ver}-linux-x64.tar.gz");
         serde_json::json!({
             "tag_name": tag,
             "draft": draft,
@@ -550,6 +588,10 @@ mod tests {
                 {
                     "name": "SHA256SUMS.txt",
                     "browser_download_url": format!("{base_url}/SHA256SUMS.txt")
+                },
+                {
+                    "name": linux_name,
+                    "browser_download_url": format!("{base_url}/{linux_name}")
                 }
             ]
         })
@@ -586,7 +628,12 @@ mod tests {
         let valid = sample_release_json("v0.2.0", false, false, trusted);
         let parsed = parse_release(&valid, true).unwrap().unwrap();
         assert_eq!(parsed.version, Version::new(0, 2, 0));
-        assert_eq!(parsed.setup_name, "posthaze-0.2.0-windows-x64-setup.exe");
+        let expected_name = if cfg!(target_os = "windows") {
+            "posthaze-0.2.0-windows-x64-setup.exe"
+        } else {
+            "posthaze-0.2.0-linux-x64.tar.gz"
+        };
+        assert_eq!(parsed.setup_name, expected_name);
     }
 
     #[test]
@@ -704,7 +751,15 @@ mod tests {
             .expect("should detect v9.9.9");
         assert_eq!(found.version, Version::new(9, 9, 9));
 
-        let verified_path = download_and_verify_update(&client, &found, &[vk], |_| {})
+        let download_target = ReleaseInfo {
+            setup_name: setup_name.to_string(),
+            setup_url: format!("{base}/{setup_name}"),
+            sig_url: format!("{base}/{setup_name}.sig"),
+            sums_url: format!("{base}/SHA256SUMS.txt"),
+            ..found
+        };
+
+        let verified_path = download_and_verify_update(&client, &download_target, &[vk], |_| {})
             .await
             .expect("valid signed release should verify");
         assert_eq!(std::fs::read(&verified_path).unwrap(), payload);
@@ -715,7 +770,7 @@ mod tests {
         // Wrong key must reject and clean up.
         let wrong_vk = SigningKey::from_bytes(&[1_u8; 32]).verifying_key();
         assert!(
-            download_and_verify_update(&client, &found, &[wrong_vk], |_| {})
+            download_and_verify_update(&client, &download_target, &[wrong_vk], |_| {})
                 .await
                 .is_err()
         );

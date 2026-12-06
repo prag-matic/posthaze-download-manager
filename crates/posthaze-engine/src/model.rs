@@ -996,11 +996,17 @@ impl PersistedSpeedTelemetry {
 /// Marker filename beside the executable that enables self-contained portable data storage.
 pub const PORTABLE_MARKER_FILE: &str = "posthaze.portable";
 
+#[cfg(debug_assertions)]
+const DEFAULT_DATA_DIR_NAME: &str = "posthaze-dev";
+#[cfg(not(debug_assertions))]
+const DEFAULT_DATA_DIR_NAME: &str = "posthaze";
+
 /// Resolves Posthaze's persistent data directory given optional executable directory and
 /// `LOCALAPPDATA` / `HOME` environment values.
 ///
 /// When [`PORTABLE_MARKER_FILE`] exists in `exe_dir`, returns `exe_dir/data`. Otherwise falls back
-/// to `LOCALAPPDATA/posthaze`, `HOME/.local/share/posthaze`, or `.` when neither is set.
+/// to `LOCALAPPDATA/posthaze` (or `posthaze-dev` in debug builds), `HOME/.local/share/posthaze`
+/// (or `posthaze-dev` in debug builds), or `.` when neither is set.
 pub fn resolve_data_dir(
     exe_dir: Option<&Path>,
     local_app_data: Option<&std::ffi::OsStr>,
@@ -1014,7 +1020,7 @@ pub fn resolve_data_dir(
     if let Some(local) = local_app_data
         && !local.is_empty()
     {
-        return PathBuf::from(local).join("posthaze");
+        return PathBuf::from(local).join(DEFAULT_DATA_DIR_NAME);
     }
     if let Some(home_dir) = home
         && !home_dir.is_empty()
@@ -1022,16 +1028,26 @@ pub fn resolve_data_dir(
         return PathBuf::from(home_dir)
             .join(".local")
             .join("share")
-            .join("posthaze");
+            .join(DEFAULT_DATA_DIR_NAME);
     }
     PathBuf::from(".")
 }
 
-/// Returns the active Posthaze data directory (portable `./data` or `%LOCALAPPDATA%\posthaze`).
+/// Returns the active Posthaze data directory (`POSTHAZE_DATA_DIR`, portable `./data`,
+/// `%LOCALAPPDATA%\posthaze` on Windows, or `$XDG_DATA_HOME/posthaze` /
+/// `$HOME/.local/share/posthaze` on Unix — using `posthaze-dev` in debug builds).
 pub fn default_data_dir() -> PathBuf {
+    if let Some(override_dir) = std::env::var_os("POSTHAZE_DATA_DIR")
+        && !override_dir.is_empty()
+    {
+        return PathBuf::from(override_dir);
+    }
     let exe_path = std::env::current_exe().ok();
     let exe_dir = exe_path.as_deref().and_then(Path::parent);
+    #[cfg(target_os = "windows")]
     let local_app_data = std::env::var_os("LOCALAPPDATA");
+    #[cfg(not(target_os = "windows"))]
+    let local_app_data = std::env::var_os("XDG_DATA_HOME");
     let home = std::env::var_os("HOME");
     resolve_data_dir(exe_dir, local_app_data.as_deref(), home.as_deref())
 }
@@ -1219,6 +1235,13 @@ pub fn default_downloads_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     if let Some(known) = windows_known_downloads_dir() {
         return known;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    if let Some(xdg_dl) = std::env::var_os("XDG_DOWNLOAD_DIR")
+        && !xdg_dl.is_empty()
+    {
+        return PathBuf::from(xdg_dl);
     }
 
     if let Some(profile) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
@@ -1702,21 +1725,33 @@ mod tests {
         let home = temp_dir.join("Home");
         std::fs::create_dir_all(&exe_dir).unwrap();
 
-        // Without marker file -> uses LocalAppData/posthaze.
+        // Without marker file -> uses LocalAppData/posthaze (or posthaze-dev in debug builds).
         let standard = resolve_data_dir(
             Some(&exe_dir),
             Some(local_app_data.as_os_str()),
             Some(home.as_os_str()),
         );
-        assert_eq!(standard, local_app_data.join("posthaze"));
-        assert_eq!(standard.join("state.db"), local_app_data.join("posthaze").join("state.db"));
-        assert_eq!(standard.join("logs"), local_app_data.join("posthaze").join("logs"));
+        assert_eq!(standard, local_app_data.join(super::DEFAULT_DATA_DIR_NAME));
+        assert_eq!(
+            standard.join("state.db"),
+            local_app_data
+                .join(super::DEFAULT_DATA_DIR_NAME)
+                .join("state.db")
+        );
+        assert_eq!(
+            standard.join("logs"),
+            local_app_data
+                .join(super::DEFAULT_DATA_DIR_NAME)
+                .join("logs")
+        );
 
-        // Without LocalAppData -> falls back to Home/.local/share/posthaze.
+        // Without LocalAppData -> falls back to Home/.local/share/posthaze (or posthaze-dev).
         let home_fallback = resolve_data_dir(Some(&exe_dir), None, Some(home.as_os_str()));
         assert_eq!(
             home_fallback,
-            home.join(".local").join("share").join("posthaze")
+            home.join(".local")
+                .join("share")
+                .join(super::DEFAULT_DATA_DIR_NAME)
         );
 
         // With posthaze.portable marker beside executable -> uses exe_dir/data.

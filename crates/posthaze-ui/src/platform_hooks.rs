@@ -48,17 +48,45 @@ fn read_personalize_dword(value_name: &str) -> Option<u32> {
     (status == ERROR_SUCCESS).then_some(data)
 }
 
-/// Returns `true` when the Windows taskbar / system shell is configured for Light mode
-/// (`HKCU\...\Personalize\SystemUsesLightTheme != 0`), defaulting to `false` (dark).
+/// Returns `true` when the OS shell / taskbar is configured for Light mode, defaulting to `false`.
 pub(crate) fn system_uses_light_theme() -> bool {
     #[cfg(target_os = "windows")]
     {
         read_personalize_dword("SystemUsesLightTheme").is_some_and(|v| v != 0)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(out) = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+            .output()
+            && out.status.success()
+        {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if stdout.contains("prefer-light") || stdout.contains("'default'") {
+                return true;
+            }
+            if stdout.contains("prefer-dark") {
+                return false;
+            }
+        }
+        false
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         false
     }
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_xdg_open(arg: impl AsRef<std::ffi::OsStr>, action_label: &str) -> Result<(), String> {
+    std::process::Command::new("xdg-open")
+        .arg(arg.as_ref())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| format!("Could not {action_label}: {err}"))
 }
 
 fn spawn_explorer(arg: impl AsRef<std::ffi::OsStr>, action_label: &str) -> Result<(), String> {
@@ -66,10 +94,17 @@ fn spawn_explorer(arg: impl AsRef<std::ffi::OsStr>, action_label: &str) -> Resul
     let spawn_res = std::process::Command::new("explorer.exe")
         .arg(arg.as_ref())
         .spawn();
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    let spawn_res: std::io::Result<std::process::Child> = std::process::Command::new("xdg-open")
+        .arg(arg.as_ref())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     let spawn_res: std::io::Result<std::process::Child> = Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
-        format!("{action_label} is only supported on Windows"),
+        format!("{action_label} is not supported on this platform"),
     ));
 
     spawn_res
@@ -88,6 +123,10 @@ fn win32_hwnd(window: &gpui_kit::Window) -> Option<windows_sys::Win32::Foundatio
         .map(|h| h as windows_sys::Win32::Foundation::HWND)
 }
 
+#[cfg(not(target_os = "windows"))]
+static LINUX_WINDOW_HIDDEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Hides a GPUI window from both the desktop and the Windows taskbar.
 pub(crate) fn hide_window_to_tray(window: &gpui_kit::Window) {
     #[cfg(target_os = "windows")]
@@ -100,6 +139,8 @@ pub(crate) fn hide_window_to_tray(window: &gpui_kit::Window) {
         }
         return;
     }
+    #[cfg(not(target_os = "windows"))]
+    LINUX_WINDOW_HIDDEN.store(true, std::sync::atomic::Ordering::Relaxed);
     window.minimize_window();
 }
 
@@ -120,6 +161,8 @@ pub(crate) fn show_window_from_tray(
             );
         }
     }
+    #[cfg(not(target_os = "windows"))]
+    LINUX_WINDOW_HIDDEN.store(false, std::sync::atomic::Ordering::Relaxed);
     window.activate_window();
     let _ = chronophoto_ui::platform::apply_window_backdrop(window, backdrop, tone);
 }
@@ -130,6 +173,12 @@ pub(crate) fn is_window_visible(window: &gpui_kit::Window) -> bool {
     if let Some(hwnd) = win32_hwnd(window) {
         return unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd) != 0 };
     }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        !LINUX_WINDOW_HIDDEN.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(target_os = "windows")]
     true
 }
 
@@ -170,8 +219,9 @@ pub(crate) fn set_process_eco_qos(enabled: bool) {
     }
 }
 
-/// Synchronizes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Posthaze` with `enabled`.
-pub(crate) fn sync_windows_startup_registry(enabled: bool) -> Result<(), String> {
+/// Synchronizes OS login autostart (`HKCU\...\Run\Posthaze` on Windows,
+/// `$XDG_CONFIG_HOME/autostart/posthaze.desktop` on Linux) with `enabled`.
+pub(crate) fn sync_autostart(enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::ffi::OsStrExt as _;
@@ -247,7 +297,38 @@ pub(crate) fn sync_windows_startup_registry(enabled: bool) -> Result<(), String>
             Ok(())
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
+            .ok_or_else(|| "Could not resolve XDG config directory".to_string())?;
+        let autostart_dir = config_dir.join("autostart");
+        let desktop_file = autostart_dir.join("posthaze.desktop");
+        if enabled {
+            let exe = std::env::var_os("APPIMAGE")
+                .filter(|v| !v.is_empty())
+                .map(std::path::PathBuf::from)
+                .filter(|p| p.is_file())
+                .map(Ok)
+                .unwrap_or_else(std::env::current_exe)
+                .map_err(|err| format!("Could not resolve executable path: {err}"))?;
+            std::fs::create_dir_all(&autostart_dir)
+                .map_err(|err| format!("Could not create {}: {err}", autostart_dir.display()))?;
+            let content = format!(
+                "[Desktop Entry]\nType=Application\nName=Posthaze Download Manager\nExec={}\nIcon=posthaze\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+                format_startup_command(&exe)
+            );
+            std::fs::write(&desktop_file, content)
+                .map_err(|err| format!("Could not write {}: {err}", desktop_file.display()))?;
+        } else if desktop_file.exists() {
+            std::fs::remove_file(&desktop_file)
+                .map_err(|err| format!("Could not remove {}: {err}", desktop_file.display()))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = enabled;
         Ok(())
@@ -307,14 +388,18 @@ pub(crate) fn open_file_in_shell(path: &Path) -> Result<(), String> {
         }
         Ok(())
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        spawn_xdg_open(path, "open file")
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = path;
-        Err("Open File is only supported on Windows".to_string())
+        Err("Open File is not supported on this platform".to_string())
     }
 }
 
-/// Opens an `http://` or `https://` URL in the user's default web browser via `ShellExecuteW`.
+/// Opens an `http://` or `https://` URL in the user's default web browser.
 pub(crate) fn open_url_in_browser(url: &str) -> Result<(), String> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err(format!("Refusing to open non-HTTP URL: {url}"));
@@ -333,21 +418,83 @@ pub(crate) fn open_url_in_browser(url: &str) -> Result<(), String> {
         }
         Ok(())
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        spawn_xdg_open(url, "open URL")
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = url;
-        Err("Open URL is only supported on Windows".to_string())
+        Err("Open URL is not supported on this platform".to_string())
     }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn path_to_file_uri(path: &Path) -> String {
+    use std::fmt::Write as _;
+
+    let mut uri = String::from("file://");
+    for &byte in path.as_os_str().as_encoded_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                uri.push(byte as char);
+            }
+            _ => {
+                let _ = write!(uri, "%{byte:02X}");
+            }
+        }
+    }
+    uri
 }
 
 /// Reveals a downloaded file or its parent directory in the OS file manager.
 pub(crate) fn open_folder_in_shell(path: &Path) -> Result<(), String> {
-    if path.exists() {
-        spawn_explorer(format!("/select,{}", path.display()), "open folder")
-    } else if let Some(parent) = path.parent().filter(|p| p.exists()) {
-        spawn_explorer(parent, "open folder")
-    } else {
-        Err(format!("Folder not found: {}", path.display()))
+    #[cfg(target_os = "windows")]
+    {
+        if path.exists() {
+            spawn_explorer(format!("/select,{}", path.display()), "open folder")
+        } else if let Some(parent) = path.parent().filter(|p| p.exists()) {
+            spawn_explorer(parent, "open folder")
+        } else {
+            Err(format!("Folder not found: {}", path.display()))
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if path.exists() {
+            let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            let uri = path_to_file_uri(&abs);
+            let dbus_ok = std::process::Command::new("dbus-send")
+                .args([
+                    "--session",
+                    "--print-reply",
+                    "--dest=org.freedesktop.FileManager1",
+                    "--type=method_call",
+                    "/org/freedesktop/FileManager1",
+                    "org.freedesktop.FileManager1.ShowItems",
+                    &format!("array:string:{uri}"),
+                    "string:",
+                ])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if dbus_ok {
+                return Ok(());
+            }
+            let target = abs.parent().filter(|p| p.exists()).unwrap_or(abs.as_path());
+            spawn_xdg_open(target, "open folder")
+        } else if let Some(parent) = path.parent().filter(|p| p.exists()) {
+            spawn_xdg_open(parent, "open folder")
+        } else {
+            Err(format!("Folder not found: {}", path.display()))
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = path;
+        Err("Open folder is not supported on this platform".to_string())
     }
 }
 
@@ -379,7 +526,17 @@ pub(crate) fn spawn_completion_hook(exe_path: &str, args_template: &str, file_pa
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn();
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "linux")]
+        {
+            let full_cmd = format!("\"{exe}\" {args_line}");
+            let _ = std::process::Command::new("sh")
+                .args(["-c", &full_cmd])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         let _ = (exe, args_line);
     });
 }
@@ -561,7 +718,7 @@ mod win32_taskbar {
 mod tests {
     use std::path::Path;
 
-    use super::format_startup_command;
+    use super::{format_startup_command, path_to_file_uri};
 
     #[test]
     fn formats_startup_registry_command_with_minimized_flag() {
@@ -569,6 +726,14 @@ mod tests {
         assert_eq!(
             cmd,
             "\"C:\\Users\\Test\\Posthaze\\posthaze-ui.exe\" --minimized"
+        );
+    }
+
+    #[test]
+    fn encodes_file_uri_for_dbus_show_items() {
+        assert_eq!(
+            path_to_file_uri(Path::new("/home/alice/Downloads/a, b #1?%.mkv")),
+            "file:///home/alice/Downloads/a%2C%20b%20%231%3F%25.mkv"
         );
     }
 }

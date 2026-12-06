@@ -19,8 +19,8 @@ pub(crate) fn check_disk_preflight(target_dir: &Path, total_bytes: u64) -> Resul
     imp::check(target_dir, total_bytes)
 }
 
-/// Moves `path` to the OS Recycle Bin / Trash when supported, falling back to permanent deletion
-/// on non-Windows platforms. Succeeds silently if `path` does not exist.
+/// Moves `path` to the OS Recycle Bin / Freedesktop Trash when supported, falling back to
+/// permanent deletion if Trash is unavailable. Succeeds silently if `path` does not exist.
 pub(crate) fn move_to_recycle_bin(path: &Path) -> Result<(), EngineError> {
     imp::recycle_bin(path)
 }
@@ -178,7 +178,56 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+mod imp {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::path::Path;
+
+    use super::validate_disk_limits;
+    use crate::EngineError;
+
+    pub fn check(target_dir: &Path, total_bytes: u64) -> Result<(), EngineError> {
+        let mut probe = target_dir.to_path_buf();
+        while !probe.exists() {
+            if !probe.pop() {
+                break;
+            }
+        }
+        let check_path = if probe.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            probe.as_path()
+        };
+        let c_path = CString::new(check_path.as_os_str().as_bytes())
+            .map_err(|err| EngineError::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, err)))?;
+        // SAFETY: `stat` is zero-initialized and `c_path` is a valid NUL-terminated C string.
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+        if rc != 0 {
+            return Err(EngineError::Io(std::io::Error::last_os_error()));
+        }
+        #[allow(clippy::unnecessary_cast)]
+        let available = (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64);
+        validate_disk_limits(target_dir, total_bytes, available, None)
+    }
+
+    pub fn recycle_bin(path: &Path) -> Result<(), EngineError> {
+        if !path.exists() {
+            return Ok(());
+        }
+        if trash::delete(path).is_ok() {
+            return Ok(());
+        }
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(EngineError::Io(err)),
+        }
+    }
+}
+
+#[cfg(not(any(windows, unix)))]
 mod imp {
     use std::path::Path;
 

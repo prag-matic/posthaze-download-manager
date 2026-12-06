@@ -13,7 +13,9 @@ use posthaze_engine::{DownloadEngine, DownloadRequest};
 use serde::{Deserialize, Serialize};
 
 /// Windows Named Pipe path shared with `posthaze-ui`.
-#[cfg(windows)]
+#[cfg(all(windows, debug_assertions))]
+const PIPE_NAME: &str = r"\\.\pipe\posthaze-browser-bridge-dev";
+#[cfg(all(windows, not(debug_assertions)))]
 const PIPE_NAME: &str = r"\\.\pipe\posthaze-browser-bridge";
 
 /// Maximum accepted Native Messaging frame size (1 MiB, matching Chrome's limit).
@@ -172,9 +174,34 @@ fn send_response<W: Write>(writer: &mut W, resp: &NativeResponse) -> Result<(), 
 async fn handle_request(req: NativeRequest, db_path: &PathBuf) -> NativeResponse {
     #[cfg(windows)]
     let pipe_name = PIPE_NAME;
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    let socket_path = unix_socket_path();
+    #[cfg(unix)]
+    let pipe_name = socket_path.to_str().unwrap_or("");
+    #[cfg(not(any(windows, unix)))]
     let pipe_name = "";
     handle_request_with_pipe(req, db_path, pipe_name).await
+}
+
+#[cfg(unix)]
+fn unix_socket_path() -> PathBuf {
+    let filename = if cfg!(debug_assertions) {
+        "posthaze-browser-bridge-dev.sock"
+    } else {
+        "posthaze-browser-bridge.sock"
+    };
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR")
+        && !runtime_dir.is_empty()
+    {
+        return PathBuf::from(runtime_dir).join(filename);
+    }
+    let user = std::env::var("USER").unwrap_or_else(|_| "user".to_string());
+    let sanitized: String = user
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let suffix = if cfg!(debug_assertions) { "-dev" } else { "" };
+    std::env::temp_dir().join(format!("posthaze-browser-bridge-{sanitized}{suffix}.sock"))
 }
 
 async fn handle_request_with_pipe(
@@ -304,9 +331,40 @@ async fn try_forward_to_ui(req: &NativeRequest, pipe_name: &str) -> Result<Nativ
         .map_err(|err| format!("invalid pipe response: {err}"))
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+async fn try_forward_to_ui(req: &NativeRequest, pipe_name: &str) -> Result<NativeResponse, String> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixStream;
+
+    let mut client = UnixStream::connect(pipe_name)
+        .await
+        .map_err(|err| format!("socket connect failed: {err}"))?;
+
+    let mut line = serde_json::to_vec(req).map_err(|err| err.to_string())?;
+    line.push(b'\n');
+    client
+        .write_all(&line)
+        .await
+        .map_err(|err| format!("socket write failed: {err}"))?;
+    client
+        .flush()
+        .await
+        .map_err(|err| format!("socket flush failed: {err}"))?;
+
+    let mut reader = BufReader::new(client);
+    let mut resp_line = String::new();
+    reader
+        .read_line(&mut resp_line)
+        .await
+        .map_err(|err| format!("socket read failed: {err}"))?;
+
+    serde_json::from_str::<NativeResponse>(resp_line.trim())
+        .map_err(|err| format!("invalid socket response: {err}"))
+}
+
+#[cfg(not(any(windows, unix)))]
 async fn try_forward_to_ui(_req: &NativeRequest, _pipe_name: &str) -> Result<NativeResponse, String> {
-    Err("named pipe bridge is Windows-only".to_string())
+    Err("IPC bridge is not supported on this platform".to_string())
 }
 
 fn spawn_ui_detached(ui_exe: &std::path::Path) -> io::Result<std::process::Child> {
@@ -337,7 +395,13 @@ fn spawn_ui_detached(ui_exe: &std::path::Path) -> io::Result<std::process::Child
         make_cmd().creation_flags(base_flags).spawn()
     }
 
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        make_cmd().process_group(0).spawn()
+    }
+
+    #[cfg(not(any(windows, unix)))]
     {
         make_cmd().spawn()
     }

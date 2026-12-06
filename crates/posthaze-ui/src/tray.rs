@@ -22,12 +22,19 @@ pub(crate) struct TrayHandle {
     last_light_taskbar: bool,
 }
 
-/// Placeholder tray handle on non-Windows targets.
-#[cfg(not(target_os = "windows"))]
+/// Keeps the underlying Linux D-Bus StatusNotifierItem tray service alive.
+#[cfg(target_os = "linux")]
+pub(crate) struct TrayHandle {
+    handle: ksni::Handle<linux::PosthazeTray>,
+    last_light_taskbar: bool,
+}
+
+/// Placeholder tray handle on other non-Windows targets.
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub(crate) struct TrayHandle;
 
 impl TrayHandle {
-    /// Updates the tray icon polarity if Windows' `SystemUsesLightTheme` setting changed.
+    /// Updates the tray icon polarity if the OS taskbar theme setting changed.
     pub(crate) fn sync_system_theme(&mut self) {
         #[cfg(target_os = "windows")]
         {
@@ -36,6 +43,16 @@ impl TrayHandle {
                 if let Some(icon) = load_tray_icon(light_taskbar) {
                     let _ = self._tray.set_icon(Some(icon));
                 }
+                self.last_light_taskbar = light_taskbar;
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let light_taskbar = crate::platform_hooks::system_uses_light_theme();
+            if light_taskbar != self.last_light_taskbar {
+                self.handle.update(|tray| {
+                    tray.light_taskbar = light_taskbar;
+                });
                 self.last_light_taskbar = light_taskbar;
             }
         }
@@ -146,8 +163,139 @@ pub(crate) fn init_tray() -> Option<(TrayHandle, mpsc::UnboundedReceiver<TrayAct
     ))
 }
 
-/// No-op tray initialization on non-Windows targets.
-#[cfg(not(target_os = "windows"))]
+/// Creates the Linux StatusNotifierItem tray icon via D-Bus (`ksni`) and returns a
+/// [`TrayHandle`] paired with an async receiver of [`TrayAction`]s.
+#[cfg(target_os = "linux")]
+pub(crate) fn init_tray() -> Option<(TrayHandle, mpsc::UnboundedReceiver<TrayAction>)> {
+    use ksni::TrayMethods as _;
+
+    let light_taskbar = crate::platform_hooks::system_uses_light_theme();
+    let (tx, rx) = mpsc::unbounded_channel();
+    let tray = linux::PosthazeTray {
+        tx,
+        light_taskbar,
+        dark_icon: linux::load_argb_icon(false),
+        light_icon: linux::load_argb_icon(true),
+    };
+    let handle = tray.spawn().ok()?;
+    Some((
+        TrayHandle {
+            handle,
+            last_light_taskbar: light_taskbar,
+        },
+        rx,
+    ))
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use image::imageops::FilterType;
+    use tokio::sync::mpsc;
+
+    use super::TrayAction;
+
+    const TRAY_ICON_LIGHT_PNG: &[u8] =
+        include_bytes!("../../../assets/Logo Light/Logo Light 32x32.png");
+    const TRAY_ICON_DARK_PNG: &[u8] =
+        include_bytes!("../../../assets/Logo Dark/Logo Dark 32x32.png");
+
+    pub(super) fn load_argb_icon(light_taskbar: bool) -> Option<ksni::Icon> {
+        let bytes = if light_taskbar {
+            TRAY_ICON_DARK_PNG
+        } else {
+            TRAY_ICON_LIGHT_PNG
+        };
+        let img = image::load_from_memory(bytes).ok()?;
+        let rgba = if img.width() == 32 && img.height() == 32 {
+            img.to_rgba8()
+        } else {
+            img.resize_exact(32, 32, FilterType::Lanczos3).to_rgba8()
+        };
+        let (w, h) = rgba.dimensions();
+        let mut argb = Vec::with_capacity((w * h * 4) as usize);
+        for px in rgba.pixels() {
+            let [r, g, b, a] = px.0;
+            argb.extend_from_slice(&[a, r, g, b]);
+        }
+        Some(ksni::Icon {
+            width: w as i32,
+            height: h as i32,
+            data: argb,
+        })
+    }
+
+    pub(super) struct PosthazeTray {
+        pub tx: mpsc::UnboundedSender<TrayAction>,
+        pub light_taskbar: bool,
+        pub dark_icon: Option<ksni::Icon>,
+        pub light_icon: Option<ksni::Icon>,
+    }
+
+    impl ksni::Tray for PosthazeTray {
+        fn id(&self) -> String {
+            "posthaze-download-manager".to_string()
+        }
+
+        fn title(&self) -> String {
+            "Posthaze Download Manager".to_string()
+        }
+
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            let icon = if self.light_taskbar {
+                self.light_icon.as_ref().or(self.dark_icon.as_ref())
+            } else {
+                self.dark_icon.as_ref().or(self.light_icon.as_ref())
+            };
+            icon.cloned().into_iter().collect()
+        }
+
+        fn activate(&mut self, _x: i32, _y: i32) {
+            let _ = self.tx.send(TrayAction::ToggleShowHide);
+        }
+
+        fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+            use ksni::menu::*;
+            vec![
+                StandardItem {
+                    label: "Show / Hide Posthaze".into(),
+                    activate: Box::new(|tray: &mut Self| {
+                        let _ = tray.tx.send(TrayAction::ToggleShowHide);
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                StandardItem {
+                    label: "Settings...".into(),
+                    activate: Box::new(|tray: &mut Self| {
+                        let _ = tray.tx.send(TrayAction::OpenSettings);
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                StandardItem {
+                    label: "Pause All Downloads".into(),
+                    activate: Box::new(|tray: &mut Self| {
+                        let _ = tray.tx.send(TrayAction::PauseAll);
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                MenuItem::Separator,
+                StandardItem {
+                    label: "Quit Posthaze".into(),
+                    activate: Box::new(|tray: &mut Self| {
+                        let _ = tray.tx.send(TrayAction::Quit);
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            ]
+        }
+    }
+}
+
+/// No-op tray initialization on unsupported targets.
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub(crate) fn init_tray() -> Option<(TrayHandle, mpsc::UnboundedReceiver<TrayAction>)> {
     None
 }

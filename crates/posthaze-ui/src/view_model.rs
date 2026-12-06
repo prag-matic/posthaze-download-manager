@@ -573,6 +573,26 @@ pub fn format_unix_timestamp_local(unix_secs: i64) -> String {
             }
         }
     }
+    #[cfg(target_os = "linux")]
+    {
+        let time_t = unix_secs as libc::time_t;
+        let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
+        // SAFETY: `time_t` is a valid stack `time_t` and `tm` is a valid out-pointer.
+        let res = unsafe { libc::localtime_r(&time_t, tm.as_mut_ptr()) };
+        if !res.is_null() {
+            // SAFETY: `localtime_r` returned non-null, so `tm` is initialized.
+            let tm = unsafe { tm.assume_init() };
+            return format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+                tm.tm_year + 1900,
+                tm.tm_mon + 1,
+                tm.tm_mday,
+                tm.tm_hour,
+                tm.tm_min,
+                tm.tm_sec
+            );
+        }
+    }
     format_unix_timestamp_utc(unix_secs)
 }
 

@@ -2290,22 +2290,47 @@ mod tests {
 
     #[test]
     fn folder_paths_equal_and_disambiguation_handle_slashes_and_duplicate_leafs() {
-        let a = PathBuf::from(r"E:\Downloads\");
-        let b = PathBuf::from(r"e:\downloads");
-        assert!(folder_paths_equal(&a, &b));
+        #[cfg(windows)]
+        {
+            let a = PathBuf::from(r"E:\Downloads\");
+            let b = PathBuf::from(r"e:\downloads");
+            assert!(folder_paths_equal(&a, &b));
 
-        let c_dl = PathBuf::from(r"C:\Users\alice\Downloads");
-        let e_dl = PathBuf::from(r"E:\Media\Downloads");
-        let iso = PathBuf::from(r"E:\ISOs");
-        let list = vec![c_dl.clone(), e_dl.clone(), iso.clone()];
-        assert_eq!(
-            format_folder_entry_label(&c_dl, &list),
-            "Downloads (alice)"
-        );
-        assert_eq!(
-            format_folder_entry_label(&e_dl, &list),
-            "Downloads (Media)"
-        );
-        assert_eq!(format_folder_entry_label(&iso, &list), "ISOs");
+            let c_dl = PathBuf::from(r"C:\Users\alice\Downloads");
+            let e_dl = PathBuf::from(r"E:\Media\Downloads");
+            let iso = PathBuf::from(r"E:\ISOs");
+            let list = vec![c_dl.clone(), e_dl.clone(), iso.clone()];
+            assert_eq!(
+                format_folder_entry_label(&c_dl, &list),
+                "Downloads (alice)"
+            );
+            assert_eq!(
+                format_folder_entry_label(&e_dl, &list),
+                "Downloads (Media)"
+            );
+            assert_eq!(format_folder_entry_label(&iso, &list), "ISOs");
+        }
+        #[cfg(not(windows))]
+        {
+            let a = PathBuf::from("/home/alice/Downloads/");
+            let b = PathBuf::from("/home/alice/Downloads");
+            let c = PathBuf::from("/home/alice/downloads");
+            assert!(folder_paths_equal(&a, &b));
+            assert!(!folder_paths_equal(&a, &c));
+
+            let alice_dl = PathBuf::from("/home/alice/Downloads");
+            let media_dl = PathBuf::from("/mnt/Media/Downloads");
+            let iso = PathBuf::from("/mnt/ISOs");
+            let list = vec![alice_dl.clone(), media_dl.clone(), iso.clone()];
+            assert_eq!(
+                format_folder_entry_label(&alice_dl, &list),
+                "Downloads (alice)"
+            );
+            assert_eq!(
+                format_folder_entry_label(&media_dl, &list),
+                "Downloads (Media)"
+            );
+            assert_eq!(format_folder_entry_label(&iso, &list), "ISOs");
+        }
     }
 }

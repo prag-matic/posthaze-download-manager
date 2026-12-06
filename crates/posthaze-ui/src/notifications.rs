@@ -10,7 +10,7 @@ use crate::view_model::format_bytes;
 /// Persistent Windows Application User Model ID shared with installed Start Menu shortcuts.
 pub(crate) const POSTHAZE_AUMID: &str = "Posthaze.DownloadManager";
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 const TOAST_ICON_PNG: &[u8] = include_bytes!("../../../assets/App Icon/App Icon 256x256.png");
 
 /// High-level notification payloads emitted by the UI and queue controller.
@@ -97,7 +97,19 @@ pub(crate) fn init_toast_notifications()
         (ToastDispatcher { tx: Some(req_tx) }, act_rx)
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        let (req_tx, mut req_rx) = mpsc::unbounded_channel::<ToastRequest>();
+        std::thread::Builder::new()
+            .name("posthaze-toast-dispatcher".to_string())
+            .spawn(move || {
+                run_linux_toast_loop(&mut req_rx, &act_tx);
+            })
+            .ok();
+        (ToastDispatcher { tx: Some(req_tx) }, act_rx)
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = act_tx;
         (ToastDispatcher { tx: None }, act_rx)
@@ -146,16 +158,6 @@ pub(crate) fn browser_capture_toast(target: &str) -> InAppToastSpec {
         title: "BROWSER CAPTURE".to_string(),
         description: Some(format!("Probing {target}")),
         tone: chronophoto_ui::components::shared::AlertTone::Info,
-    }
-}
-
-/// Toast emitted when clipboard paste-and-probe finds no URL.
-pub(crate) fn clipboard_empty_toast() -> InAppToastSpec {
-    InAppToastSpec {
-        id: "clipboard-empty".to_string(),
-        title: "CLIPBOARD".to_string(),
-        description: Some("Clipboard does not contain a URL.".to_string()),
-        tone: chronophoto_ui::components::shared::AlertTone::Warning,
     }
 }
 
@@ -467,7 +469,7 @@ fn resolve_toast_activation(args: &str, ctx: &ToastContext) -> ToastActivation {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 fn ensure_toast_icon_file() -> Option<PathBuf> {
     let data_dir = posthaze_engine::default_data_dir();
     if std::fs::create_dir_all(&data_dir).is_err() {
@@ -537,6 +539,148 @@ fn ensure_windows_aumid_registration() {
     // SAFETY: `hkey` was opened by `RegCreateKeyW`.
     unsafe {
         RegCloseKey(hkey);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn run_linux_toast_loop(
+    req_rx: &mut mpsc::UnboundedReceiver<ToastRequest>,
+    act_tx: &mpsc::UnboundedSender<ToastActivation>,
+) {
+    let icon_path = ensure_toast_icon_file()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "posthaze".to_string());
+
+    while let Some(req) = req_rx.blocking_recv() {
+        let (summary, body, actions, ctx): (String, String, Vec<(&'static str, &'static str)>, ToastContext) =
+            match &req {
+                ToastRequest::Queued {
+                    id,
+                    filename,
+                    output_dir,
+                    total_bytes,
+                } => {
+                    let size = total_bytes.map(format_bytes).unwrap_or_else(|| "Unknown size".into());
+                    let folder = output_dir
+                        .as_deref()
+                        .map(format_folder_label)
+                        .unwrap_or_else(|| "Downloads".into());
+                    (
+                        "Download Queued".to_string(),
+                        format!("{filename}\n{size} · {folder}"),
+                        vec![],
+                        ToastContext {
+                            body_action: id
+                                .clone()
+                                .map_or(ToastActivation::OpenApp, ToastActivation::OpenDownload),
+                            open_file_path: None,
+                            show_folder_path: None,
+                            retry_id: None,
+                        },
+                    )
+                }
+                ToastRequest::Started {
+                    id,
+                    filename,
+                    output_path: _,
+                    total_bytes,
+                } => {
+                    let size = total_bytes.map(format_bytes).unwrap_or_else(|| "Unknown size".into());
+                    (
+                        "Download Started".to_string(),
+                        format!("{filename}\n{size}"),
+                        vec![],
+                        ToastContext {
+                            body_action: ToastActivation::OpenDownload(id.clone()),
+                            open_file_path: None,
+                            show_folder_path: None,
+                            retry_id: None,
+                        },
+                    )
+                }
+                ToastRequest::Completed {
+                    id,
+                    filename,
+                    output_path,
+                    total_bytes,
+                } => {
+                    let size = total_bytes.map(format_bytes).unwrap_or_else(|| "Complete".into());
+                    let mut acts = Vec::new();
+                    if output_path.is_some() {
+                        acts.push(("open_file", "Open File"));
+                        acts.push(("show_folder", "Show in Folder"));
+                    }
+                    (
+                        "Download Complete".to_string(),
+                        format!("{filename}\n{size}"),
+                        acts,
+                        ToastContext {
+                            body_action: ToastActivation::OpenDownload(id.clone()),
+                            open_file_path: output_path.clone(),
+                            show_folder_path: output_path.clone(),
+                            retry_id: None,
+                        },
+                    )
+                }
+                ToastRequest::Failed {
+                    id,
+                    filename,
+                    reason,
+                    resumable,
+                } => {
+                    let acts = if *resumable {
+                        vec![("retry", "Retry")]
+                    } else {
+                        vec![]
+                    };
+                    (
+                        "Download Failed".to_string(),
+                        format!("{filename}\n{reason}"),
+                        acts,
+                        ToastContext {
+                            body_action: ToastActivation::OpenDownload(id.clone()),
+                            open_file_path: None,
+                            show_folder_path: None,
+                            retry_id: if *resumable { Some(id.clone()) } else { None },
+                        },
+                    )
+                }
+                ToastRequest::UpdateAvailable { version } => (
+                    format!("Update Available · v{version}"),
+                    "A new Posthaze release is available on GitHub.".to_string(),
+                    vec![("open_updates", "View Release")],
+                    ToastContext {
+                        body_action: ToastActivation::OpenUpdates,
+                        open_file_path: None,
+                        show_folder_path: None,
+                        retry_id: None,
+                    },
+                ),
+            };
+
+        let mut notif = notify_rust::Notification::new();
+        notif
+            .appname("Posthaze")
+            .summary(&summary)
+            .body(&body)
+            .icon(&icon_path);
+        for (key, label) in &actions {
+            notif.action(key, label);
+        }
+
+        if let Ok(handle) = notif.show() {
+            if !actions.is_empty() {
+                let tx = act_tx.clone();
+                std::thread::spawn(move || {
+                    handle.wait_for_action(|action_key| {
+                        if action_key != "__closed" {
+                            let act = resolve_toast_activation(action_key, &ctx);
+                            let _ = tx.send(act);
+                        }
+                    });
+                });
+            }
+        }
     }
 }
 
@@ -659,7 +803,21 @@ mod tests {
     #[test]
     fn builds_clear_completed_and_failed_toast_xml_and_actions() {
         let id = DownloadId::from("dl-1".to_string());
-        let file_path = PathBuf::from(r"D:\Downloads\Anime\Episode & Special <01>.mkv");
+        #[cfg(windows)]
+        let (file_path_str, expected_dir, started_path_str, expected_started_dir) = (
+            r"D:\Downloads\Anime\Episode & Special <01>.mkv",
+            r"D:\Downloads\Anime",
+            r"D:\Downloads\installer.exe",
+            r"D:\Downloads",
+        );
+        #[cfg(not(windows))]
+        let (file_path_str, expected_dir, started_path_str, expected_started_dir) = (
+            "/home/alice/Downloads/Anime/Episode & Special <01>.mkv",
+            "/home/alice/Downloads/Anime",
+            "/home/alice/Downloads/installer.exe",
+            "/home/alice/Downloads",
+        );
+        let file_path = PathBuf::from(file_path_str);
 
         let (completed_xml, completed_ctx) = build_toast_parts(&ToastRequest::Completed {
             id: id.clone(),
@@ -669,7 +827,7 @@ mod tests {
         });
         assert!(completed_xml.contains("Download Complete"));
         assert!(completed_xml.contains("Episode &amp; Special &lt;01&gt;.mkv"));
-        assert!(completed_xml.contains("256.0 MiB · Saved in D:\\Downloads\\Anime"));
+        assert!(completed_xml.contains(&format!("256.0 MiB · Saved in {expected_dir}")));
         assert!(completed_xml.contains("Open File"));
         assert!(completed_xml.contains("Show in Folder"));
 
@@ -700,7 +858,7 @@ mod tests {
             ToastActivation::RetryDownload(id.clone())
         );
 
-        let started_path = PathBuf::from(r"D:\Downloads\installer.exe");
+        let started_path = PathBuf::from(started_path_str);
         let (started_xml, started_ctx) = build_toast_parts(&ToastRequest::Started {
             id: id.clone(),
             filename: "installer.exe".to_string(),
@@ -709,7 +867,7 @@ mod tests {
         });
         assert!(started_xml.contains("Download Started"));
         assert!(started_xml.contains("installer.exe"));
-        assert!(started_xml.contains("64.0 MiB · Saving to D:\\Downloads"));
+        assert!(started_xml.contains(&format!("64.0 MiB · Saving to {expected_started_dir}")));
         assert_eq!(
             resolve_toast_activation("open", &started_ctx),
             ToastActivation::OpenDownload(id)
@@ -718,12 +876,26 @@ mod tests {
 
     #[test]
     fn formats_folder_label_concisely() {
-        assert_eq!(
-            format_folder_label(PathBuf::from(r"D:\Downloads").as_path()),
-            r"D:\Downloads"
+        #[cfg(windows)]
+        let (short_path, short_expected, long_path, long_expected) = (
+            r"D:\Downloads",
+            r"D:\Downloads",
+            r"D:\Very\Long\Nested\Directory\Structure\Releases",
+            r"...\Releases",
         );
-        let long_path = PathBuf::from(r"D:\Very\Long\Nested\Directory\Structure\Releases");
-        assert_eq!(format_folder_label(&long_path), r"...\Releases");
+        #[cfg(not(windows))]
+        let (short_path, short_expected, long_path, long_expected) = (
+            "/home/alice/Downloads",
+            "/home/alice/Downloads",
+            "/var/very/long/nested/directory/structure/Releases",
+            ".../Releases",
+        );
+        assert_eq!(
+            format_folder_label(PathBuf::from(short_path).as_path()),
+            short_expected
+        );
+        let long_path = PathBuf::from(long_path);
+        assert_eq!(format_folder_label(&long_path), long_expected);
     }
 
     #[test]
@@ -734,10 +906,6 @@ mod tests {
         assert_eq!(browser.id, "browser-capture");
         assert_eq!(browser.tone, AlertTone::Info);
         assert!(browser.description.as_deref().unwrap().contains("ubuntu.iso"));
-
-        let clipboard = super::clipboard_empty_toast();
-        assert_eq!(clipboard.id, "clipboard-empty");
-        assert_eq!(clipboard.tone, AlertTone::Warning);
 
         let pass = super::integrity_result_toast("ubuntu.iso", true, "SHA-256");
         assert_eq!(pass.tone, AlertTone::Success);

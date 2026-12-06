@@ -7,7 +7,10 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 
 /// Windows Named Pipe path listened on by `posthaze-ui`.
-#[cfg(windows)]
+#[cfg(all(windows, debug_assertions))]
+const PIPE_NAME: &str = r"\\.\pipe\posthaze-browser-bridge-dev";
+/// Windows Named Pipe path listened on by `posthaze-ui`.
+#[cfg(all(windows, not(debug_assertions)))]
 const PIPE_NAME: &str = r"\\.\pipe\posthaze-browser-bridge";
 
 /// Download handoff payload forwarded from `posthaze-cli native-host`.
@@ -114,8 +117,57 @@ pub fn try_connect_existing_instance(wake_main_window: bool) -> bool {
     true
 }
 
-/// Checks if a primary `posthaze-ui` instance is already listening (no-op on non-Windows).
-#[cfg(not(windows))]
+/// Unix Domain Socket path listened on by `posthaze-ui`.
+#[cfg(unix)]
+fn unix_socket_path() -> std::path::PathBuf {
+    let filename = if cfg!(debug_assertions) {
+        "posthaze-browser-bridge-dev.sock"
+    } else {
+        "posthaze-browser-bridge.sock"
+    };
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR")
+        && !runtime_dir.is_empty()
+    {
+        return std::path::PathBuf::from(runtime_dir).join(filename);
+    }
+    let user = std::env::var("USER").unwrap_or_else(|_| "user".to_string());
+    let sanitized: String = user
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let suffix = if cfg!(debug_assertions) { "-dev" } else { "" };
+    std::env::temp_dir().join(format!("posthaze-browser-bridge-{sanitized}{suffix}.sock"))
+}
+
+/// Checks if a primary `posthaze-ui` instance is already listening on the Unix socket.
+///
+/// When `wake_main_window` is `true`, sends `ShowMainWindow` to restore and focus the running
+/// window; otherwise sends `ping`. Returns `true` if the running instance acknowledged.
+#[cfg(unix)]
+pub fn try_connect_existing_instance(wake_main_window: bool) -> bool {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::os::unix::net::UnixStream;
+
+    let path = unix_socket_path();
+    let Ok(mut stream) = UnixStream::connect(&path) else {
+        return false;
+    };
+    let payload = if wake_main_window {
+        serialize_show_main_window()
+    } else {
+        "{\"type\":\"ping\"}\n".to_string()
+    };
+    if stream.write_all(payload.as_bytes()).is_err() {
+        return false;
+    }
+    let _ = stream.flush();
+    let mut ack = String::new();
+    let _ = BufReader::new(stream).read_line(&mut ack);
+    true
+}
+
+/// Checks if a primary `posthaze-ui` instance is already listening (no-op on unsupported targets).
+#[cfg(not(any(windows, unix)))]
 pub fn try_connect_existing_instance(_wake_main_window: bool) -> bool {
     false
 }
@@ -136,10 +188,46 @@ pub fn parse_pipe_command(line: &str) -> Result<Option<PipeCommand>, String> {
     }
 }
 
+async fn handle_ipc_connection<S>(stream: S, tx: mpsc::UnboundedSender<PipeCommand>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).await.is_ok() && !line.trim().is_empty() {
+        let resp = match parse_pipe_command(&line) {
+            Ok(None) => PipeResponse::success("pong", "Posthaze UI is running"),
+            Ok(Some(PipeCommand::ShowMainWindow)) => {
+                if tx.send(PipeCommand::ShowMainWindow).is_ok() {
+                    PipeResponse::success("show", "Restoring Posthaze UI")
+                } else {
+                    PipeResponse::failure("Posthaze UI receiver closed")
+                }
+            }
+            Ok(Some(PipeCommand::Enqueue(req))) => {
+                let url = req.url.clone();
+                if tx.send(PipeCommand::Enqueue(req)).is_ok() {
+                    PipeResponse::success("preflight", format!("Sent to Posthaze UI: {url}"))
+                } else {
+                    PipeResponse::failure("Posthaze UI receiver closed")
+                }
+            }
+            Err(err) => PipeResponse::failure(err),
+        };
+        if let Ok(mut bytes) = serde_json::to_vec(&resp) {
+            bytes.push(b'\n');
+            let mut stream = reader.into_inner();
+            let _ = stream.write_all(&bytes).await;
+            let _ = stream.flush().await;
+        }
+    }
+}
+
 /// Starts the background Named Pipe server on `runtime` and returns incoming IPC commands.
 #[cfg(windows)]
 pub fn start_named_pipe_server(runtime: &Arc<Runtime>) -> mpsc::UnboundedReceiver<PipeCommand> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::windows::named_pipe::ServerOptions;
 
     let (tx, rx) = mpsc::unbounded_channel();
@@ -160,40 +248,7 @@ pub fn start_named_pipe_server(runtime: &Arc<Runtime>) -> mpsc::UnboundedReceive
             let next_server = ServerOptions::new().create(PIPE_NAME);
             let tx = tx.clone();
 
-            tokio::spawn(async move {
-                let mut reader = BufReader::new(connected);
-                let mut line = String::new();
-                if reader.read_line(&mut line).await.is_ok() && !line.trim().is_empty() {
-                    let resp = match parse_pipe_command(&line) {
-                        Ok(None) => PipeResponse::success("pong", "Posthaze UI is running"),
-                        Ok(Some(PipeCommand::ShowMainWindow)) => {
-                            if tx.send(PipeCommand::ShowMainWindow).is_ok() {
-                                PipeResponse::success("show", "Restoring Posthaze UI")
-                            } else {
-                                PipeResponse::failure("Posthaze UI receiver closed")
-                            }
-                        }
-                        Ok(Some(PipeCommand::Enqueue(req))) => {
-                            let url = req.url.clone();
-                            if tx.send(PipeCommand::Enqueue(req)).is_ok() {
-                                PipeResponse::success(
-                                    "preflight",
-                                    format!("Sent to Posthaze UI: {url}"),
-                                )
-                            } else {
-                                PipeResponse::failure("Posthaze UI receiver closed")
-                            }
-                        }
-                        Err(err) => PipeResponse::failure(err),
-                    };
-                    if let Ok(mut bytes) = serde_json::to_vec(&resp) {
-                        bytes.push(b'\n');
-                        let mut pipe = reader.into_inner();
-                        let _ = pipe.write_all(&bytes).await;
-                        let _ = pipe.flush().await;
-                    }
-                }
-            });
+            tokio::spawn(handle_ipc_connection(connected, tx));
 
             match next_server {
                 Ok(s) => server = s,
@@ -205,7 +260,43 @@ pub fn start_named_pipe_server(runtime: &Arc<Runtime>) -> mpsc::UnboundedReceive
     rx
 }
 
-#[cfg(not(windows))]
+/// Starts the background Unix Domain Socket IPC server on `runtime` and returns incoming commands.
+#[cfg(unix)]
+pub fn start_named_pipe_server(runtime: &Arc<Runtime>) -> mpsc::UnboundedReceiver<PipeCommand> {
+    use std::os::unix::fs::PermissionsExt as _;
+    use tokio::net::UnixListener;
+
+    let (tx, rx) = mpsc::unbounded_channel();
+
+    runtime.spawn(async move {
+        let path = unix_socket_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if path.exists() {
+            // Only remove a stale socket if no live instance answers on it.
+            if std::os::unix::net::UnixStream::connect(&path).is_ok() {
+                return;
+            }
+            let _ = std::fs::remove_file(&path);
+        }
+        let Ok(listener) = UnixListener::bind(&path) else {
+            return;
+        };
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(handle_ipc_connection(stream, tx.clone()));
+        }
+    });
+
+    rx
+}
+
+#[cfg(not(any(windows, unix)))]
 pub fn start_named_pipe_server(_runtime: &Arc<Runtime>) -> mpsc::UnboundedReceiver<PipeCommand> {
     let (_tx, rx) = mpsc::unbounded_channel();
     rx

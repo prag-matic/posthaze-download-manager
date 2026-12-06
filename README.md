@@ -5,13 +5,13 @@
 <br />
 <br />
 
-**A fast, lightweight Windows 10/11 download manager built in Rust.**  
+**A fast, lightweight Windows 10/11 & Linux download manager built in Rust.**  
 Multi-connection acceleration, crash-safe resume, native Windows 11 Mica themes, and one-click Chrome/Edge/Brave browser capture—without Electron bloat.
 
 <p>
   <a href="https://github.com/prag-matic/posthaze-download-manager/releases/latest"><img src="https://img.shields.io/github/v/release/prag-matic/posthaze-download-manager?style=flat-square&color=E58A35" alt="Latest Release" /></a>
   <a href="https://github.com/prag-matic/posthaze-download-manager/actions/workflows/ci.yml"><img src="https://github.com/prag-matic/posthaze-download-manager/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
-  <a href="https://github.com/prag-matic/posthaze-download-manager/releases/latest"><img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square" alt="Platform: Windows 10/11 x64" /></a>
+  <a href="https://github.com/prag-matic/posthaze-download-manager/releases/latest"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20x64-0078D4?style=flat-square" alt="Platform: Windows | Linux x64" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22C55E?style=flat-square" alt="License: MIT" /></a>
 </p>
 
@@ -61,12 +61,15 @@ Multi-connection acceleration, crash-safe resume, native Windows 11 Mica themes,
 
 ## Quick Install
 
-Grab the latest build from [**GitHub Releases**](https://github.com/prag-matic/posthaze-download-manager/releases/latest) (Windows 10 1809+ or Windows 11, 64-bit):
+Grab the latest build from [**GitHub Releases**](https://github.com/prag-matic/posthaze-download-manager/releases/latest) (Windows 10 1809+ / Windows 11 x64, or Linux x64):
 
 | Option | File | Best For |
 |---|---|---|
-| **Windows Installer** | `posthaze-*-windows-x64-setup.exe` | Most users. Per-user install (no admin needed), Start Menu shortcuts, adds `posthaze-cli` to `PATH`, bundles the browser extension, and supports one-click auto-updates. |
-| **Portable ZIP** | `posthaze-*-windows-x64-portable.zip` | USB drives or zero-install setups. Extract and run anywhere—keeps all database files and logs inside `./data/`. |
+| **Windows Installer** | `posthaze-*-windows-x64-setup.exe` | Most Windows users. Per-user install (no admin needed), Start Menu shortcuts, adds `posthaze-cli` to `PATH`, bundles the browser extension, and supports one-click auto-updates. |
+| **Windows Portable ZIP** | `posthaze-*-windows-x64-portable.zip` | USB drives or zero-install Windows setups. Extract and run anywhere—keeps all database files and logs inside `./data/`. |
+| **Linux `.deb` Package** | `posthaze_*_amd64.deb` | Debian/Ubuntu users. Installs `posthaze-ui` and `posthaze-cli` into `/usr/bin/` with `.desktop` entry and icons. |
+| **Linux `AppImage`** | `posthaze-*-x86_64.AppImage` | Single-file executable for any modern Linux distro (`chmod +x` and run). |
+| **Linux Portable `.tar.gz`** | `posthaze-*-linux-x64.tar.gz` | Portable Linux archive with `posthaze.portable`, `.desktop` file, icons, and browser extension. |
 
 > [!NOTE]
 > **Windows SmartScreen:** Release binaries do not currently use a paid Authenticode certificate. If Windows SmartScreen warns you on first run, check the file hash against `SHA256SUMS.txt` on the release page, then click **More info → Run anyway**:
@@ -124,6 +127,12 @@ Measured on Windows 11 Pro (Intel Core i5-11320H, 16 GiB RAM, NVMe SSD) using re
 - **Security & Integrity:** `ed25519-dalek` + `sha2` (auto-updater verification), `blake3` (file integrity), per-user Inno Setup 6.7+ installer
 
 ### Build & Run From Source
+
+On Linux (Ubuntu/Debian), install the GPUI & D-Bus system dependencies first:
+
+```bash
+sudo apt-get install -y libxkbcommon-dev libwayland-dev libvulkan-dev libssl-dev pkg-config libdbus-1-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+```
 
 ```powershell
 # Run full test suite

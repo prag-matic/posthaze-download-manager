@@ -64,13 +64,13 @@ use crate::modals::{
 use crate::motion::DownloadMotion;
 use crate::notifications::{
     InAppToastSpec, ToastActivation, ToastDispatcher, ToastRequest, browser_capture_toast,
-    checksum_copied_toast, clipboard_empty_toast, init_toast_notifications, integrity_result_toast,
+    checksum_copied_toast, init_toast_notifications, integrity_result_toast,
     settings_saved_toast, update_available_toast, update_up_to_date_toast,
 };
 use crate::platform_hooks::{
     TaskbarProgressState, hide_window_to_tray, is_window_visible, open_file_in_shell,
     open_folder_in_shell, set_keep_system_awake, set_process_eco_qos, show_window_from_tray,
-    spawn_completion_hook, sync_taskbar_progress, sync_windows_startup_registry,
+    spawn_completion_hook, sync_autostart, sync_taskbar_progress,
 };
 use crate::add_url_window::{AddUrlWindow, AddUrlWindowHandle};
 use crate::preflight_window::PreflightWindow;
@@ -1044,25 +1044,6 @@ impl PosthazeApp {
         self.begin_probe(parsed.url, parsed.headers, window, cx);
     }
 
-    fn paste_and_probe_from_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(item) = cx.read_from_clipboard()
-            && let Some(text) = item.text()
-        {
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                let parsed = parse_url_or_curl(trimmed);
-                let clean_url = parsed.url.clone();
-                self.url_input.update(cx, |state, cx| {
-                    state.set_value(clean_url, window, cx);
-                });
-                self.begin_probe(parsed.url, parsed.headers, window, cx);
-                return;
-            }
-        }
-        cx.push_toast(window, clipboard_empty_toast().into_toast_item());
-        cx.notify();
-    }
-
     fn begin_probe(
         &mut self,
         url: String,
@@ -1300,7 +1281,7 @@ impl PosthazeApp {
     }
 
     pub(crate) fn install_available_update(&mut self, cx: &mut Context<Self>) {
-        if self.is_portable {
+        if self.is_portable || !cfg!(target_os = "windows") {
             return;
         }
         let Some(info) = self.update_state.available_release().cloned() else {
@@ -1394,7 +1375,7 @@ impl PosthazeApp {
         let saved_accent = new_settings.ui_accent_override.clone();
         self.settings_theme_preview = None;
         sync_theme_and_backdrops(&saved_theme, saved_accent.as_deref(), cx);
-        if let Err(err) = sync_windows_startup_registry(startup_enabled) {
+        if let Err(err) = sync_autostart(startup_enabled) {
             self.status_banner = Some(err);
         }
         self.run_command(EngineCommand::SaveCategories(new_categories), cx);

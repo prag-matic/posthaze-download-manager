@@ -7,10 +7,11 @@ license.workspace = true
 [dependencies]
 base64 = "0.22"
 bytes.workspace = true
-chronophoto-ui = { git = "https://github.com/prag-matic/chronophoto-ui.git", tag = "v0.2.0" }
+chronophoto-ui = { git = "https://github.com/prag-matic/chronophoto-ui.git", tag = "v0.2.0", default-features = false, features = ["components-core"] }
 ed25519-dalek = "2"
 futures-util.workspace = true
 gpui-kit = "0.10.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
 posthaze-engine = { path = "../posthaze-engine" }
 reqwest.workspace = true
 semver = "1"
@@ -21,7 +22,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }
+chronophoto-ui = { git = "https://github.com/prag-matic/chronophoto-ui.git", tag = "v0.2.0", features = ["mica"] }
 raw-window-handle = "0.6"
 tray-icon = "0.21"
 windows = { version = "0.62", features = [
@@ -53,6 +54,11 @@ windows-sys = { version = "0.60", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = "0.3"
+libc = "0.2"
+notify-rust = "4"
 
 [target.'cfg(windows)'.build-dependencies]
 tauri-winres = "0.3"
