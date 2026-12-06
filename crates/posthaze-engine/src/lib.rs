@@ -29,7 +29,7 @@ use crate::runner::{
     spawn_queued_download,
 };
 use crate::store::DownloadStore;
-use crate::throttle::BandwidthLimiter;
+use crate::throttle::{BandwidthLimiter, TransferLimiters};
 use crate::transfer::ControlSignal;
 
 pub use crate::model::*;
@@ -89,6 +89,7 @@ struct HttpClientState {
 pub struct DownloadEngine {
     client: Arc<std::sync::RwLock<HttpClientState>>,
     limiter: Arc<BandwidthLimiter>,
+    download_limiters: Arc<Mutex<HashMap<DownloadId, Arc<BandwidthLimiter>>>>,
     store: Option<DownloadStore>,
     active: Arc<Mutex<HashMap<DownloadId, ActiveControl>>>,
     queue: Arc<QueueCoordinator>,
@@ -129,6 +130,7 @@ impl DownloadEngine {
                 rebuilds: 0,
             })),
             limiter: Arc::new(BandwidthLimiter::new(settings.download_speed_limit_kib)),
+            download_limiters: Arc::new(Mutex::new(HashMap::new())),
             store,
             active: Arc::new(Mutex::new(HashMap::new())),
             queue: Arc::new(QueueCoordinator::new(settings.max_concurrent_downloads)),
@@ -337,10 +339,32 @@ impl DownloadEngine {
         }
     }
 
-    fn runner_context(&self, store: Option<DownloadStore>) -> RunnerContext {
+    async fn get_or_create_download_limiter(
+        &self,
+        id: &DownloadId,
+        limit_kib: u64,
+    ) -> Arc<BandwidthLimiter> {
+        let mut guard = self.download_limiters.lock().await;
+        if let Some(existing) = guard.get(id) {
+            existing.set_limit_kib(limit_kib);
+            return Arc::clone(existing);
+        }
+        let limiter = Arc::new(BandwidthLimiter::new(limit_kib));
+        guard.insert(id.clone(), Arc::clone(&limiter));
+        limiter
+    }
+
+    fn runner_context(
+        &self,
+        store: Option<DownloadStore>,
+        per_download_limiter: Arc<BandwidthLimiter>,
+    ) -> RunnerContext {
         RunnerContext {
             client: self.http_client(),
-            limiter: Arc::clone(&self.limiter),
+            limiters: TransferLimiters::new(
+                Arc::clone(&self.limiter),
+                Some(per_download_limiter),
+            ),
             store,
             active: Arc::clone(&self.active),
             queue: Arc::clone(&self.queue),
@@ -350,8 +374,11 @@ impl DownloadEngine {
     }
 
     async fn spawn_fresh_download(&self, id: DownloadId, request: DownloadRequest) -> DownloadHandle {
+        let dl_limiter = self
+            .get_or_create_download_limiter(&id, request.speed_limit_kib)
+            .await;
         spawn_queued_download(
-            self.runner_context(self.store.clone()),
+            self.runner_context(self.store.clone(), dl_limiter),
             id,
             TransferMode::Fresh(request),
         )
@@ -395,10 +422,18 @@ impl DownloadEngine {
         } else {
             PathBuf::new()
         };
+        let dl_limiter = self
+            .get_or_create_download_limiter(id, record.speed_limit_kib)
+            .await;
         let mode = resolve_resume_mode(record, segments, fallback_dir)?;
 
         store.set_state(id, DownloadState::Queued).await?;
-        Ok(spawn_queued_download(self.runner_context(Some(store.clone())), id.clone(), mode).await)
+        Ok(spawn_queued_download(
+            self.runner_context(Some(store.clone()), dl_limiter),
+            id.clone(),
+            mode,
+        )
+        .await)
     }
 
     async fn signal_and_wait_active(&self, id: &DownloadId, signal: ControlSignal) -> bool {
@@ -572,6 +607,7 @@ impl DownloadEngine {
             probe_via_get: false,
             preflight_probe: None,
             category_id: record.category_id,
+            speed_limit_kib: record.speed_limit_kib,
         };
 
         Ok(self.spawn_fresh_download(id.clone(), req).await)
@@ -591,6 +627,29 @@ impl DownloadEngine {
             Some(store) => store.get_download(id).await,
             None => Ok(None),
         }
+    }
+
+    /// Updates a `Download`'s per-`Download` speed limit in KiB/s (`0` = unlimited).
+    ///
+    /// If the `Download` is currently `Active`, its `Worker`s pick up the new rate
+    /// live without interrupting in-flight `Segment`s, and the updated cap is
+    /// persisted in SQLite so pause/resume preserves it.
+    pub async fn set_download_speed_limit(
+        &self,
+        id: &DownloadId,
+        limit_kib: u64,
+    ) -> Result<(), EngineError> {
+        if let Some(limiter) = self.download_limiters.lock().await.get(id).cloned() {
+            limiter.set_limit_kib(limit_kib);
+        }
+        if let Some(store) = &self.store {
+            let found = store.set_download_speed_limit(id, limit_kib).await?;
+            if !found {
+                return Err(EngineError::NotFound(id.to_string()));
+            }
+        }
+        let _ = self.event_tx.send(EngineEvent::QueueUpdated);
+        Ok(())
     }
 
     /// Finds the most recent non-cancelled persisted `DownloadRecord` matching `url`.
@@ -931,9 +990,12 @@ impl DownloadEngine {
         } else {
             ensure_request_output_dir(&request).await?;
         }
+        let dl_limiter = self
+            .get_or_create_download_limiter(&id, request.speed_limit_kib)
+            .await;
         run_direct_download(
             self.http_client(),
-            Arc::clone(&self.limiter),
+            TransferLimiters::new(Arc::clone(&self.limiter), Some(dl_limiter)),
             self.store.clone(),
             self.event_tx.clone(),
             Arc::clone(&self.set_file_time_from_server),

@@ -279,6 +279,7 @@ pub struct DownloadRowView {
     pub created_at: i64,
     pub updated_at: i64,
     pub category_id: Option<String>,
+    pub speed_limit_kib: u64,
 }
 
 impl DownloadRowView {
@@ -344,6 +345,7 @@ impl DownloadRowView {
             created_at: record.created_at,
             updated_at: record.updated_at,
             category_id: record.category_id.clone(),
+            speed_limit_kib: record.speed_limit_kib,
         }
     }
 
@@ -1888,6 +1890,7 @@ mod tests {
             updated_at: created_at,
             category_id: None,
             speed_telemetry: None,
+            speed_limit_kib: 0,
         }
     }
 

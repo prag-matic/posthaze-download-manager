@@ -263,6 +263,8 @@ pub struct DownloadRequest {
     pub preflight_probe: Option<PreflightInfo>,
     /// Optional resolved [`DownloadCategory`] identifier associated with this `Download`.
     pub category_id: Option<String>,
+    /// Per-`Download` bandwidth limit in KiB/s (`0` = unlimited).
+    pub speed_limit_kib: u64,
 }
 
 impl DownloadRequest {
@@ -280,6 +282,7 @@ impl DownloadRequest {
             probe_via_get: false,
             preflight_probe: None,
             category_id: None,
+            speed_limit_kib: 0,
         }
     }
 }

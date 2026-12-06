@@ -1361,6 +1361,7 @@ mod tests {
             updated_at: 1_700_000_010,
             category_id: None,
             speed_telemetry: None,
+            speed_limit_kib: 0,
         };
         let row = DownloadRowView::from_record(&record, None, 8, None);
         let summary = InspectorStatsSummary::from_row(
@@ -1401,6 +1402,7 @@ mod tests {
             updated_at: 1_700_000_005,
             category_id: None,
             speed_telemetry: None,
+            speed_limit_kib: 0,
         };
         let mut row = DownloadRowView::from_record(&record, None, 4, None);
         row.bytes_per_sec = 2 * 1024 * 1024;

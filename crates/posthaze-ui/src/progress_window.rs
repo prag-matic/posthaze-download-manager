@@ -7,7 +7,9 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use chronophoto_ui::ChronoToastExt;
 use chronophoto_ui::components::actions::{GridBoxedButton, GridCellButton};
 use chronophoto_ui::components::feedback::Spinner;
-use chronophoto_ui::components::forms::{Checkbox, CheckboxState, GridCompactInputRow};
+use chronophoto_ui::components::forms::{
+    Checkbox, CheckboxState, GridCompactInputRow, NumberInput, Switch,
+};
 use chronophoto_ui::components::indicators::{GridBadge, GridStatusDot};
 use chronophoto_ui::components::layout::{BrandPlate, GridKvRow};
 use chronophoto_ui::components::navigation::{TabItem, Tabs, TabsVariant};
@@ -178,6 +180,17 @@ impl<H> ProgressWindowRegistry<H> {
     }
 }
 
+/// Parses and resolves the effective per-`Download` speed limit in KiB/s (`0` = unlimited).
+pub(crate) fn resolve_speed_limit_kib(enabled: bool, raw_input: &str) -> Result<u64, &'static str> {
+    if !enabled {
+        return Ok(0);
+    }
+    raw_input
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| "Enter a whole number in KiB/s (0 = unlimited).")
+}
+
 /// Standalone, per-`Download` IDM-style progress and connection telemetry window.
 pub(crate) struct DownloadProgressWindow {
     download_id: DownloadId,
@@ -189,6 +202,9 @@ pub(crate) struct DownloadProgressWindow {
     expected_checksum_input: Entity<InputState>,
     main_app: WeakEntity<PosthazeApp>,
     focus_handle: FocusHandle,
+    speed_limit_enabled: bool,
+    speed_limit_input: Entity<InputState>,
+    speed_limit_error: Option<String>,
     _appearance_subscription: Subscription,
 }
 
@@ -198,6 +214,7 @@ struct ProgressViewSnapshot {
     segments: Vec<SegmentProgress>,
     speed_history: Option<SpeedHistory>,
     motion: RowMotionSample,
+    global_speed_limit_kib: u64,
 }
 
 impl DownloadProgressWindow {
@@ -305,6 +322,25 @@ impl DownloadProgressWindow {
             true
         });
 
+        let initial_limit_kib = main_app
+            .read_with(cx, |app, _| {
+                app.queue
+                    .row_by_id(&download_id)
+                    .map_or(0, |r| r.speed_limit_kib)
+            })
+            .unwrap_or(0);
+        let speed_limit_enabled = initial_limit_kib > 0;
+        let initial_input_str = if initial_limit_kib > 0 {
+            initial_limit_kib.to_string()
+        } else {
+            "512".to_string()
+        };
+        let speed_limit_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx);
+            st.set_value(initial_input_str, window, cx);
+            st
+        });
+
         let (settings, initial_state) = main_app
             .read_with(cx, |app, _| {
                 let state = app.queue.row_by_id(&download_id).map(|r| r.state);
@@ -335,8 +371,53 @@ impl DownloadProgressWindow {
             expected_checksum_input,
             main_app,
             focus_handle,
+            speed_limit_enabled,
+            speed_limit_input,
+            speed_limit_error: None,
             _appearance_subscription,
         }
+    }
+
+    fn apply_speed_limit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.speed_limit_input.read(cx).value().to_string();
+        match resolve_speed_limit_kib(self.speed_limit_enabled, &raw) {
+            Ok(limit_kib) => {
+                self.speed_limit_error = None;
+                if limit_kib == 0 && self.speed_limit_enabled {
+                    self.speed_limit_enabled = false;
+                }
+                let id = self.download_id.clone();
+                let _ = self.main_app.update(cx, |app, cx| {
+                    app.set_download_speed_limit(id, limit_kib, cx);
+                });
+                cx.notify();
+            }
+            Err(msg) => {
+                self.speed_limit_error = Some(msg.to_string());
+                window.refresh();
+                cx.notify();
+            }
+        }
+    }
+
+    fn set_speed_limit_preset(
+        &mut self,
+        limit_kib: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.speed_limit_enabled = limit_kib > 0;
+        self.speed_limit_error = None;
+        if limit_kib > 0 {
+            self.speed_limit_input.update(cx, |st, cx| {
+                st.set_value(limit_kib.to_string(), window, cx);
+            });
+        }
+        let id = self.download_id.clone();
+        let _ = self.main_app.update(cx, |app, cx| {
+            app.set_download_speed_limit(id, limit_kib, cx);
+        });
+        cx.notify();
     }
 
     pub(crate) fn apply_completion_check(
@@ -449,12 +530,14 @@ impl DownloadProgressWindow {
                 let speed_history = app.queue.speed_history.get(&self.download_id).cloned();
                 let total_bytes = row.as_ref().and_then(|r| r.total_bytes);
                 let motion = app.motion.sample(&self.download_id, total_bytes, now);
+                let global_speed_limit_kib = app.queue.settings.download_speed_limit_kib;
                 ProgressViewSnapshot {
                     row,
                     record,
                     segments,
                     speed_history,
                     motion,
+                    global_speed_limit_kib,
                 }
             })
             .unwrap_or(ProgressViewSnapshot {
@@ -463,6 +546,7 @@ impl DownloadProgressWindow {
                 segments: Vec::new(),
                 speed_history: None,
                 motion: RowMotionSample::default(),
+                global_speed_limit_kib: 0,
             })
     }
 
@@ -590,11 +674,12 @@ impl Render for DownloadProgressWindow {
                     &palette,
                     mono.clone(),
                 ),
-                ProgressWindowTab::SpeedLimiter => render_placeholder_tab(
-                    "PER-DOWNLOAD SPEED LIMITER",
-                    "Configure an independent KiB/s bandwidth cap for this download in Ticket 04.",
+                ProgressWindowTab::SpeedLimiter => self.render_speed_limiter_tab(
+                    &row,
+                    snap.global_speed_limit_kib,
                     &palette,
                     mono.clone(),
+                    cx,
                 ),
                 ProgressWindowTab::OptionsOnCompletion => render_options_on_completion_tab(
                     &self.completion_options,
@@ -1052,39 +1137,200 @@ fn render_status_and_connections_tab(
         .into_any_element()
 }
 
-fn render_placeholder_tab(
-    title: &'static str,
-    description: &'static str,
-    palette: &ThemePalette,
-    mono: SharedString,
-) -> AnyElement {
-    div()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap_1p5()
-        .border_1()
-        .border_color(palette.chrome_border.hsla())
-        .bg(palette.chrome_elevated.hsla())
-        .p_4()
-        .child(
-            div()
-                .font_family(mono.clone())
-                .text_size(TYPE_HEADER)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.chrome_text.hsla())
-                .child(title),
-        )
-        .child(
-            div()
-                .font_family(mono)
-                .text_size(TYPE_MICRO)
-                .text_color(palette.chrome_muted.hsla())
-                .child(description),
-        )
-        .into_any_element()
+impl DownloadProgressWindow {
+    fn render_speed_limiter_tab(
+        &self,
+        row: &DownloadRowView,
+        global_speed_limit_kib: u64,
+        palette: &ThemePalette,
+        mono: SharedString,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let current_limit_kib = row.speed_limit_kib;
+        let effective_limit_kib = match (global_speed_limit_kib, current_limit_kib) {
+            (0, 0) => 0,
+            (0, dl) => dl,
+            (g, 0) => g,
+            (g, dl) => g.min(dl),
+        };
+        let current_cap_label = if current_limit_kib == 0 {
+            "Unlimited".to_string()
+        } else {
+            format!("{current_limit_kib} KiB/s")
+        };
+        let effective_cap_label = if effective_limit_kib == 0 {
+            "Unlimited".to_string()
+        } else if global_speed_limit_kib > 0
+            && (current_limit_kib == 0 || global_speed_limit_kib < current_limit_kib)
+        {
+            format!("{effective_limit_kib} KiB/s (capped by global limit)")
+        } else {
+            format!("{effective_limit_kib} KiB/s")
+        };
+
+        let e_toggle = cx.entity().clone();
+        let e_apply = cx.entity().clone();
+        let presets: &[(&str, u64)] = &[
+            ("Unlimited", 0),
+            ("256 KiB/s", 256),
+            ("512 KiB/s", 512),
+            ("1 MiB/s", 1024),
+            ("4 MiB/s", 4096),
+        ];
+
+        let mut preset_row = div().flex().items_center().gap_1p5().flex_wrap();
+        for &(label, kib) in presets {
+            let e_preset = cx.entity().clone();
+            let is_active = current_limit_kib == kib;
+            preset_row = preset_row.child(
+                GridBoxedButton::new(SharedString::from(format!("pw-spd-preset-{kib}")))
+                    .sm()
+                    .label(label)
+                    .tone(if is_active {
+                        GridTone::Primary
+                    } else {
+                        GridTone::Chrome
+                    })
+                    .on_click(move |_, window, cx| {
+                        e_preset.update(cx, |win, cx| {
+                            win.set_speed_limit_preset(kib, window, cx);
+                        });
+                    }),
+            );
+        }
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .border_1()
+            .border_color(palette.chrome_border.hsla())
+            .bg(palette.chrome_elevated.hsla())
+            .p_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_size(TYPE_HEADER)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(palette.chrome_text.hsla())
+                                    .child("Enable Speed Limiter"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(palette.chrome_muted.hsla())
+                                    .child("Cap bandwidth for this download live without affecting other transfers."),
+                            ),
+                    )
+                    .child(
+                        Switch::new("pw-speed-limit-toggle")
+                            .checked(self.speed_limit_enabled)
+                            .accessibility_label("Enable per-download speed limiter")
+                            .on_change(move |checked, window, cx| {
+                                e_toggle.update(cx, |win, cx| {
+                                    win.speed_limit_enabled = checked;
+                                    if checked {
+                                        let cur = win.speed_limit_input.read(cx).value().trim().to_string();
+                                        if cur.is_empty() || cur == "0" {
+                                            win.speed_limit_input.update(cx, |st, cx| {
+                                                st.set_value("512".to_string(), window, cx);
+                                            });
+                                        }
+                                    }
+                                    win.apply_speed_limit(window, cx);
+                                });
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_size(TYPE_BODY)
+                            .text_color(palette.chrome_text.hsla())
+                            .child("Maximum Speed (KiB/s, 0 = unlimited)"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                NumberInput::new(&self.speed_limit_input)
+                                    .id("pw-speed-limit-input")
+                                    .min(0.0)
+                                    .step(64.0)
+                                    .unit("KiB/s")
+                                    .disabled(!self.speed_limit_enabled)
+                                    .md()
+                                    .w(px(168.0)),
+                            )
+                            .child(
+                                GridBoxedButton::new("pw-speed-limit-apply")
+                                    .md()
+                                    .label("Apply")
+                                    .tone(GridTone::Primary)
+                                    .on_click(move |_, window, cx| {
+                                        e_apply.update(cx, |win, cx| {
+                                            win.apply_speed_limit(window, cx);
+                                        });
+                                    }),
+                            ),
+                    ),
+            )
+            .when_some(self.speed_limit_error.as_ref(), |d, err| {
+                d.child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .text_color(palette.danger.hsla())
+                        .child(err.clone()),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .font_family(mono.clone())
+                            .text_size(TYPE_MICRO)
+                            .text_color(palette.chrome_muted.hsla())
+                            .child("QUICK PRESETS"),
+                    )
+                    .child(preset_row),
+            )
+            .child(
+                div()
+                    .mt_auto()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(palette.chrome_border.hsla())
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(GridKvRow::new("PER-DOWNLOAD CAP", current_cap_label))
+                    .child(GridKvRow::new("EFFECTIVE CAP", effective_cap_label)),
+            )
+            .into_any_element()
+    }
 }
 
 fn render_options_on_completion_tab(
@@ -1869,6 +2115,18 @@ mod tests {
         assert_eq!(hist.peak_bytes_per_sec, 8192);
         assert!(hist.active_started_at.is_some());
         assert_eq!(queue.live_map.get(&id).unwrap().bytes_per_sec, 8192);
+    }
+
+    #[test]
+    fn resolve_speed_limit_kib_parses_toggle_and_numeric_input() {
+        use super::resolve_speed_limit_kib;
+        assert_eq!(resolve_speed_limit_kib(false, "512"), Ok(0));
+        assert_eq!(resolve_speed_limit_kib(false, "invalid"), Ok(0));
+        assert_eq!(resolve_speed_limit_kib(true, " 512 "), Ok(512));
+        assert_eq!(resolve_speed_limit_kib(true, "0"), Ok(0));
+        assert!(resolve_speed_limit_kib(true, "").is_err());
+        assert!(resolve_speed_limit_kib(true, "-10").is_err());
+        assert!(resolve_speed_limit_kib(true, "abc").is_err());
     }
 
     #[test]
