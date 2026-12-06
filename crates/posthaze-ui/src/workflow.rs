@@ -2,12 +2,17 @@
 
 use std::path::{Path, PathBuf};
 
+use chronophoto_ui::theme::ChronoAppExt;
+use crate::gpui::{AnyWindowHandle, AppContext as _, Context};
 use posthaze_engine::{
     CollisionPolicy, DownloadCategory, DownloadRequest, DownloadWorkflow, PreflightInfo, Settings,
     WorkflowSource, effective_category_dir, resolve_category, resolve_target_path,
     resolve_target_path_with_reserved,
 };
 
+use crate::PosthazeApp;
+use crate::bridge::{CommandOutcome, EngineBridge, EngineCommand};
+use crate::platform_hooks::show_window_from_tray;
 use crate::preflight_window::PreflightHints;
 
 /// Resolved dispatch target for an incoming URL entry point.
@@ -158,6 +163,108 @@ pub(crate) fn resolve_auto_start_plan(
         request,
         start_immediately: !settings.auto_workflow_start_paused,
     }
+}
+
+/// Probes (unless `hints.skip_probe`), checks conflicts, resolves the `AutoStartPlan`, and
+/// dispatches the resulting command to `EngineBridge`.
+async fn execute_auto_start_workflow(
+    bridge: &EngineBridge,
+    url: String,
+    headers: Vec<(String, String)>,
+    hints: &PreflightHints,
+    settings: &Settings,
+    categories: &[DownloadCategory],
+) -> Result<CommandOutcome, String> {
+    let info = if hints.skip_probe {
+        build_skip_probe_preflight_info(
+            &url,
+            hints,
+            &settings.default_output_dir,
+            settings.collision_policy,
+        )
+    } else {
+        let probe_res = bridge
+            .probe(url, settings.default_output_dir.clone(), headers.clone())
+            .await;
+        match probe_res {
+            Ok(Ok(info)) => info,
+            Ok(Err(err)) => return Err(format!("Auto-Start probe failed: {err}")),
+            Err(_) => return Err("Auto-Start probe worker channel closed.".to_string()),
+        }
+    };
+
+    let conflict_urls = vec![info.final_url.clone(), info.original_url.clone()];
+    let conflict = bridge
+        .check_confirm_conflicts(
+            conflict_urls,
+            Some(info.suggested_filename.clone()),
+            info.content_length,
+            None,
+        )
+        .await
+        .ok()
+        .and_then(Result::ok);
+    let reserved = conflict
+        .as_ref()
+        .map(|c| c.reserved_paths.as_slice())
+        .unwrap_or(&[]);
+
+    let plan = resolve_auto_start_plan(info, headers, hints, settings, categories, reserved);
+    let cmd = if plan.start_immediately {
+        EngineCommand::Start {
+            request: plan.request,
+        }
+    } else {
+        EngineCommand::EnqueuePaused {
+            request: plan.request,
+        }
+    };
+
+    match bridge.execute(cmd).await {
+        Ok(Ok(outcome)) => Ok(outcome),
+        Ok(Err(err)) => Err(err.to_string()),
+        Err(_) => Err("Engine bridge channel closed".to_string()),
+    }
+}
+
+/// Spawns the async `AutoStart` workflow orchestration and applies its outcome to `PosthazeApp`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn dispatch_auto_start_workflow(
+    bridge: EngineBridge,
+    settings: Settings,
+    categories: Vec<DownloadCategory>,
+    url: String,
+    headers: Vec<(String, String)>,
+    hints: PreflightHints,
+    main_window: AnyWindowHandle,
+    cx: &mut Context<PosthazeApp>,
+) {
+    cx.spawn(async move |this, cx| {
+        let outcome =
+            match execute_auto_start_workflow(&bridge, url, headers, &hints, &settings, &categories)
+                .await
+            {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.set_status_banner(Some(err), cx);
+                    });
+                    return;
+                }
+            };
+
+        if settings.auto_workflow_focus_main_window {
+            let _ = cx.update_window(main_window, |_, window, cx| {
+                let palette = cx.chrono().palette;
+                show_window_from_tray(window, palette.backdrop, palette.tone);
+            });
+        }
+
+        let _ = this.update(cx, |app, cx| {
+            app.apply_auto_start_outcome(outcome, cx);
+        });
+    })
+    .detach();
 }
 
 #[cfg(test)]

@@ -113,6 +113,7 @@ pub(crate) struct ProgressWindowHandle {
 
 /// Result of looking up a [`DownloadId`] in [`ProgressWindowRegistry`].
 #[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum RegistryLookup<H> {
     /// A window is already open for this `DownloadId`.
     Existing(H),
@@ -137,15 +138,29 @@ impl<H> Default for ProgressWindowRegistry<H> {
 }
 
 impl<H> ProgressWindowRegistry<H> {
+    /// Allocates and returns the next cascade index from `next_cascade`.
+    fn next_cascade_index(next_cascade: &mut usize) -> usize {
+        let cascade_idx = *next_cascade;
+        *next_cascade = next_cascade.wrapping_add(1);
+        cascade_idx
+    }
+
     /// Checks whether `id` already has an open window, or allocates the next cascade index.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn begin_open(&mut self, id: &DownloadId) -> RegistryLookup<&H> {
         if let Some(existing) = self.windows.get(id) {
             RegistryLookup::Existing(existing)
         } else {
-            let cascade_idx = self.next_cascade;
-            self.next_cascade = self.next_cascade.wrapping_add(1);
-            RegistryLookup::New { cascade_idx }
+            RegistryLookup::New {
+                cascade_idx: Self::next_cascade_index(&mut self.next_cascade),
+            }
         }
+    }
+
+    /// Removes any stale handle for `id` and allocates the next cascade index.
+    pub(crate) fn remove_and_allocate(&mut self, id: &DownloadId) -> usize {
+        self.windows.remove(id);
+        Self::next_cascade_index(&mut self.next_cascade)
     }
 
     /// Registers an open window handle for `id`.
@@ -2059,6 +2074,25 @@ mod tests {
         assert_eq!(registry.remove(&id_a), Some("handle-a"));
         assert_eq!(registry.len(), 1);
         assert_eq!(registry.begin_open(&id_a), RegistryLookup::New { cascade_idx: 2 });
+    }
+
+    #[test]
+    fn registry_remove_and_allocate_clears_stale_entry_and_advances_cascade() {
+        let mut registry = ProgressWindowRegistry::default();
+        let id_a = DownloadId::from("dl-a");
+        let id_b = DownloadId::from("dl-b");
+
+        assert_eq!(registry.remove_and_allocate(&id_a), 0);
+        registry.insert(id_a.clone(), "handle-a");
+        assert_eq!(registry.len(), 1);
+
+        // Replacing a stale entry for id_a removes it and allocates cascade_idx 1.
+        assert_eq!(registry.remove_and_allocate(&id_a), 1);
+        assert_eq!(registry.len(), 0);
+        assert_eq!(registry.get(&id_a), None);
+
+        // Next new entry gets cascade_idx 2.
+        assert_eq!(registry.remove_and_allocate(&id_b), 2);
     }
 
     #[test]
