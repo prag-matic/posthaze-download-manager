@@ -11,8 +11,13 @@ use chronophoto_ui::components::forms::{
     Checkbox, CheckboxState, GridCompactInputRow, NumberInput, Switch,
 };
 use chronophoto_ui::components::indicators::{GridBadge, GridStatusDot};
-use chronophoto_ui::components::layout::{BrandPlate, GridKvRow};
-use chronophoto_ui::components::navigation::{TabItem, Tabs, TabsVariant};
+use chronophoto_ui::components::layout::{
+    BrandPlate, PaneBay, PaneBayTone, PanePlate, PanePlateTone, TitleBarPill, TitleBarVariant,
+    WindowTitleBar,
+};
+use chronophoto_ui::components::navigation::{
+    ScrollArea, Scrollbar, ScrollbarMode, TabItem, Tabs, TabsVariant,
+};
 use chronophoto_ui::components::overlays::GridModalFooter;
 use chronophoto_ui::components::shared::{BadgeTone, CellBorder, ControlSized as _, GridTone};
 use chronophoto_ui::palette::{PaletteTone, ThemeBackdrop, ThemePalette};
@@ -24,7 +29,7 @@ use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{RADIUS_CONTROL, TYPE_BODY, TYPE_HEADER, TYPE_MICRO};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{Theme, TitleBar};
+use gpui_kit::component::Theme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use posthaze_engine::{
@@ -43,17 +48,20 @@ use crate::view_model::{
     DownloadRowView, SpeedHistory, format_bytes, format_eta, format_speed,
 };
 
-const PROGRESS_WINDOW_WIDTH: f32 = 640.0;
-const PROGRESS_WINDOW_HEIGHT: f32 = 540.0;
-const PROGRESS_WINDOW_MIN_WIDTH: f32 = 520.0;
-const PROGRESS_WINDOW_MIN_HEIGHT: f32 = 420.0;
+const PROGRESS_WINDOW_WIDTH: f32 = 560.0;
+const PROGRESS_WINDOW_HEIGHT: f32 = 615.0;
+const PROGRESS_WINDOW_COLLAPSED_HEIGHT: f32 = 382.0;
+const PROGRESS_WINDOW_MIN_WIDTH: f32 = 500.0;
+const PROGRESS_WINDOW_MIN_HEIGHT: f32 = 340.0;
 
 /// Tabs inside [`DownloadProgressWindow`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ProgressWindowTab {
-    /// Live throughput graph and per-`Segment` connection status.
+    /// Live throughput oscilloscope.
     #[default]
-    StatusAndConnections,
+    Status,
+    /// Per-`Segment` connection status table.
+    Connections,
     /// Per-`Download` speed limiter controls (Ticket 04).
     SpeedLimiter,
     /// Post-completion automation checkboxes.
@@ -210,6 +218,8 @@ pub(crate) fn resolve_speed_limit_kib(enabled: bool, raw_input: &str) -> Result<
 pub(crate) struct DownloadProgressWindow {
     download_id: DownloadId,
     active_tab: ProgressWindowTab,
+    tabs_expanded: bool,
+    expanded_window_height: f32,
     completion_options: ProgressWindowCompletionOptions,
     checksums: Option<FileChecksums>,
     checksums_computing: bool,
@@ -220,6 +230,8 @@ pub(crate) struct DownloadProgressWindow {
     speed_limit_enabled: bool,
     speed_limit_input: Entity<InputState>,
     speed_limit_error: Option<String>,
+    connections_scroll: ScrollHandle,
+    details_scroll: ScrollHandle,
     _appearance_subscription: Subscription,
 }
 
@@ -232,11 +244,21 @@ struct ProgressViewSnapshot {
     global_speed_limit_kib: u64,
 }
 
+/// Initial snapshot passed from `PosthazeApp` when opening a [`DownloadProgressWindow`],
+/// avoiding re-entrant `main_app` reads while `PosthazeApp` is being updated.
+pub(crate) struct ProgressWindowInit {
+    pub(crate) initial_limit_kib: u64,
+    pub(crate) close_on_complete: bool,
+    pub(crate) initial_state: Option<DownloadState>,
+    pub(crate) theme_selection: (String, Option<String>),
+}
+
 impl DownloadProgressWindow {
     /// Opens a cascaded `DownloadProgressWindow` for `download_id`.
     pub(crate) fn open(
         download_id: DownloadId,
         cascade_idx: usize,
+        init: ProgressWindowInit,
         main_app: WeakEntity<PosthazeApp>,
         cx: &mut App,
     ) -> Option<ProgressWindowHandle> {
@@ -250,9 +272,9 @@ impl DownloadProgressWindow {
         bounds.origin.y += px(offset);
 
         let active_palette = cx.chrono().palette;
-        let main_app_for_fallback = main_app.clone();
+        let theme_selection = init.theme_selection.clone();
 
-        let options = WindowOptions {
+        let mut options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_background: active_palette.backdrop.to_window_background(),
             focus: true,
@@ -263,13 +285,16 @@ impl DownloadProgressWindow {
                 px(PROGRESS_WINDOW_MIN_WIDTH),
                 px(PROGRESS_WINDOW_MIN_HEIGHT),
             )),
-            ..TitleBar::window_options()
+            ..WindowTitleBar::window_options()
         };
+        if let Some(tb) = options.titlebar.as_mut() {
+            tb.title = Some("Download Progress".into());
+        }
 
         let mut window_entity: Option<Entity<DownloadProgressWindow>> = None;
         let Ok((handle, _)) = gpui_kit::open_window(options, cx, |window, cx| {
             let entity = cx.new(|cx| {
-                Self::new(download_id, main_app, window, cx)
+                Self::new(download_id, init, main_app, window, cx)
             });
             window_entity = Some(entity.clone());
             window.activate_window();
@@ -290,11 +315,8 @@ impl DownloadProgressWindow {
                 res.is_err()
             })
             .unwrap_or(false);
-        if backdrop_failed
-            && active_palette.backdrop != ThemeBackdrop::Opaque
-            && let Ok((theme_id, accent)) =
-                main_app_for_fallback.update(cx, |app, _| app.active_theme_selection())
-        {
+        if backdrop_failed && active_palette.backdrop != ThemeBackdrop::Opaque {
+            let (theme_id, accent) = theme_selection;
             sync_theme_and_backdrops(&theme_id, accent.as_deref(), cx);
         }
 
@@ -306,6 +328,7 @@ impl DownloadProgressWindow {
 
     fn new(
         download_id: DownloadId,
+        init: ProgressWindowInit,
         main_app: WeakEntity<PosthazeApp>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -337,13 +360,7 @@ impl DownloadProgressWindow {
             true
         });
 
-        let initial_limit_kib = main_app
-            .read_with(cx, |app, _| {
-                app.queue
-                    .row_by_id(&download_id)
-                    .map_or(0, |r| r.speed_limit_kib)
-            })
-            .unwrap_or(0);
+        let initial_limit_kib = init.initial_limit_kib;
         let speed_limit_enabled = initial_limit_kib > 0;
         let initial_input_str = if initial_limit_kib > 0 {
             initial_limit_kib.to_string()
@@ -356,14 +373,12 @@ impl DownloadProgressWindow {
             st
         });
 
-        let (settings, initial_state) = main_app
-            .read_with(cx, |app, _| {
-                let state = app.queue.row_by_id(&download_id).map(|r| r.state);
-                (app.queue.settings.clone(), state)
-            })
-            .unwrap_or_else(|_| (Settings::default(), None));
+        let settings_for_completion = Settings {
+            progress_window_close_on_complete: init.close_on_complete,
+            ..Settings::default()
+        };
         let completion_options =
-            ProgressWindowCompletionOptions::from_settings(&settings, initial_state);
+            ProgressWindowCompletionOptions::from_settings(&settings_for_completion, init.initial_state);
 
         let expected_checksum_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -378,7 +393,9 @@ impl DownloadProgressWindow {
 
         Self {
             download_id,
-            active_tab: ProgressWindowTab::StatusAndConnections,
+            active_tab: ProgressWindowTab::Status,
+            tabs_expanded: true,
+            expanded_window_height: PROGRESS_WINDOW_HEIGHT,
             completion_options,
             checksums: None,
             checksums_computing: false,
@@ -389,6 +406,8 @@ impl DownloadProgressWindow {
             speed_limit_enabled,
             speed_limit_input,
             speed_limit_error: None,
+            connections_scroll: ScrollHandle::new(),
+            details_scroll: ScrollHandle::new(),
             _appearance_subscription,
         }
     }
@@ -565,44 +584,26 @@ impl DownloadProgressWindow {
             })
     }
 
-    fn render_titlebar(&self, filename: Option<&str>, cx: &Context<Self>) -> impl IntoElement {
-        let chrono = cx.chrono();
-        let palette = chrono.palette;
-        let control_radius = chrono.tokens.radii.control;
-        let title_label = match filename {
-            Some(name) if !name.is_empty() => format!("{name} — Download Progress"),
-            _ => "Download Progress".to_string(),
-        };
-        TitleBar::new()
-            .h(px(40.0))
-            .pl(px(8.0))
-            .pr(px(6.0))
-            .bg(palette.chrome_bg.hsla())
-            .border_b_0()
-            .child(
-                div().w_full().h_full().flex().items_center().child(
-                    div()
-                        .h(px(24.0))
-                        .px_2p5()
-                        .rounded(control_radius)
-                        .border_1()
-                        .border_color(palette.chrome_border.hsla())
-                        .bg(palette.chrome_elevated.hsla())
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .overflow_hidden()
-                        .child(BrandPlate::new("POSTHAZE").logo_svg(BRAND_LOGO_SVG))
-                        .child(
-                            div()
-                                .font_family(Theme::global(cx).mono_font_family.clone())
-                                .text_size(TYPE_MICRO)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(palette.chrome_muted.hsla())
-                                .truncate()
-                                .child(title_label),
-                        ),
-                ),
+    fn render_titlebar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = cx.chrono().palette;
+        let mono = Theme::global(cx).mono_font_family.clone();
+        WindowTitleBar::new("pw-titlebar")
+            .variant(TitleBarVariant::Guttered)
+            .start(
+                TitleBarPill::new("pw-brand")
+                    .child(
+                        BrandPlate::new("POSTHAZE")
+                            .logo_svg(BRAND_LOGO_SVG)
+                            .bordered(false),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono)
+                            .text_size(TYPE_MICRO)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(palette.chrome_muted.hsla())
+                            .child("DOWNLOAD PROGRESS"),
+                    ),
             )
     }
 
@@ -613,6 +614,28 @@ impl DownloadProgressWindow {
         });
         window.remove_window();
     }
+
+    fn set_tabs_expanded(&mut self, expanded: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs_expanded == expanded {
+            return;
+        }
+        let vp = window.viewport_size();
+        if !expanded {
+            let cur_h = f32::from(vp.height);
+            if cur_h > PROGRESS_WINDOW_COLLAPSED_HEIGHT + 24.0 {
+                self.expanded_window_height = cur_h;
+            }
+            self.tabs_expanded = false;
+            window.resize(size(vp.width, px(PROGRESS_WINDOW_COLLAPSED_HEIGHT)));
+        } else {
+            self.tabs_expanded = true;
+            let target_h = self
+                .expanded_window_height
+                .max(PROGRESS_WINDOW_COLLAPSED_HEIGHT + 80.0);
+            window.resize(size(vp.width, px(target_h)));
+        }
+        cx.notify();
+    }
 }
 
 impl Render for DownloadProgressWindow {
@@ -620,13 +643,15 @@ impl Render for DownloadProgressWindow {
         let palette = cx.chrono().palette;
         let mono = Theme::global(cx).mono_font_family.clone();
         let chrome_bg = palette.chrome_bg.hsla();
-        let chrome_elevated = palette.chrome_elevated.hsla();
-        let chrome_border = palette.chrome_border.hsla();
         let chrome_text = palette.chrome_text.hsla();
         let chrome_muted = palette.chrome_muted.hsla();
+        let plate_tone = if palette.backdrop == ThemeBackdrop::Mica {
+            PanePlateTone::ChromeElevated
+        } else {
+            PanePlateTone::Surface
+        };
 
         let snap = self.read_snapshot(cx);
-        let filename_opt = snap.row.as_ref().map(|r| r.filename.clone());
 
         let body = if let Some(row) = snap.row {
             self.apply_completion_check(row.state, row.output_path.clone(), window, cx);
@@ -653,14 +678,18 @@ impl Render for DownloadProgressWindow {
             );
 
             let e_tab = cx.entity().clone();
+            let e_toggle_tabs = cx.entity().clone();
             let tab_bar = Tabs::new("progress-window-tabs")
-                .variant(TabsVariant::Line)
+                .variant(TabsVariant::Plate)
                 .sm()
                 .selected(self.active_tab)
-                .item(TabItem::new(
-                    ProgressWindowTab::StatusAndConnections,
-                    "Status & Connections",
-                ))
+                .collapsible(self.tabs_expanded, move |next_expanded, window, cx| {
+                    e_toggle_tabs.update(cx, |win, cx| {
+                        win.set_tabs_expanded(next_expanded, window, cx);
+                    });
+                })
+                .item(TabItem::new(ProgressWindowTab::Status, "Status"))
+                .item(TabItem::new(ProgressWindowTab::Connections, "Connections"))
                 .item(TabItem::new(
                     ProgressWindowTab::SpeedLimiter,
                     "Speed Limiter",
@@ -671,7 +700,7 @@ impl Render for DownloadProgressWindow {
                 ))
                 .item(TabItem::new(
                     ProgressWindowTab::DetailsAndChecksums,
-                    "Details & Checksums",
+                    "Details",
                 ))
                 .on_change(move |tab, _, cx| {
                     e_tab.update(cx, |win, cx| {
@@ -680,12 +709,18 @@ impl Render for DownloadProgressWindow {
                     });
                 });
 
-            let tab_content = match self.active_tab {
-                ProgressWindowTab::StatusAndConnections => render_status_and_connections_tab(
+            let tab_content = self.tabs_expanded.then(|| match self.active_tab {
+                ProgressWindowTab::Status => render_status_tab(
                     &row,
-                    &snap.segments,
                     snap.speed_history.as_ref(),
                     &stats,
+                    &palette,
+                    mono.clone(),
+                ),
+                ProgressWindowTab::Connections => render_connections_tab(
+                    &row,
+                    &snap.segments,
+                    &self.connections_scroll,
                     &palette,
                     mono.clone(),
                 ),
@@ -698,10 +733,8 @@ impl Render for DownloadProgressWindow {
                 ),
                 ProgressWindowTab::OptionsOnCompletion => render_options_on_completion_tab(
                     &self.completion_options,
-                    row.state,
                     cx.entity().clone(),
                     &palette,
-                    mono.clone(),
                 ),
                 ProgressWindowTab::DetailsAndChecksums => self.render_details_and_checksums_tab(
                     &row,
@@ -710,7 +743,7 @@ impl Render for DownloadProgressWindow {
                     mono.clone(),
                     cx,
                 ),
-            };
+            });
 
             let footer = render_footer(&row, self.main_app.clone(), cx.entity().clone(), &palette);
 
@@ -719,31 +752,57 @@ impl Render for DownloadProgressWindow {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .bg(chrome_bg)
                 .child(
-                    div()
-                        .px_3()
-                        .pt_2p5()
-                        .pb_2()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .bg(chrome_elevated)
-                        .border_b_1()
-                        .border_color(chrome_border)
-                        .child(header)
-                        .child(ruler),
+                    PaneBay::new("pw-bay")
+                        .axis(Axis::Vertical)
+                        .tone(PaneBayTone::Chrome)
+                        .gutter(px(8.0))
+                        .px(px(8.0))
+                        .pt(px(0.0))
+                        .pb(px(8.0))
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(
+                            PanePlate::new("pw-summary-plate")
+                                .tone(plate_tone)
+                                .h_auto()
+                                .flex_shrink_0()
+                                .overflow_hidden()
+                                .child(header),
+                        )
+                        .child(
+                            PanePlate::new("pw-progress-plate")
+                                .tone(plate_tone)
+                                .h_auto()
+                                .flex_shrink_0()
+                                .px_4()
+                                .py_2p5()
+                                .child(ruler),
+                        )
+                        .child(
+                            PanePlate::new("pw-tab-plate")
+                                .tone(plate_tone)
+                                .h_auto()
+                                .overflow_hidden()
+                                .when(self.tabs_expanded, |el| el.flex_1().min_h_0())
+                                .when(!self.tabs_expanded, |el| el.flex_shrink_0())
+                                .child(tab_bar)
+                                .when_some(tab_content, |el, content| {
+                                    el.child(
+                                        div()
+                                            .flex_1()
+                                            .min_h_0()
+                                            .px_4()
+                                            .py_3()
+                                            .flex()
+                                            .flex_col()
+                                            .child(content),
+                                    )
+                                }),
+                        ),
                 )
-                .child(
-                    div()
-                        .px_3()
-                        .border_b_1()
-                        .border_color(chrome_border)
-                        .bg(chrome_bg)
-                        .child(tab_bar),
-                )
-                .child(div().flex_1().min_h_0().p_3().flex().flex_col().child(tab_content))
-                .child(footer)
+                .child(div().bg(chrome_bg).child(footer))
                 .into_any_element()
         } else {
             let e_close = cx.entity().clone();
@@ -752,33 +811,49 @@ impl Render for DownloadProgressWindow {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .bg(chrome_bg)
                 .child(
-                    div()
+                    PaneBay::new("pw-missing-bay")
+                        .axis(Axis::Vertical)
+                        .tone(PaneBayTone::Chrome)
+                        .gutter(px(0.0))
+                        .px(px(8.0))
+                        .pt(px(0.0))
+                        .pb(px(8.0))
                         .flex_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .font_family(mono)
-                        .text_size(TYPE_MICRO)
-                        .text_color(chrome_muted)
-                        .child("This download is no longer in the queue."),
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(
+                            PanePlate::new("pw-missing-plate")
+                                .tone(plate_tone)
+                                .flex_1()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .font_family(mono)
+                                        .text_size(TYPE_MICRO)
+                                        .text_color(chrome_muted)
+                                        .child("This download is no longer in the queue."),
+                                ),
+                        ),
                 )
                 .child(
-                    GridModalFooter::new()
-                        .tone(GridTone::Chrome)
-                        .child(
-                            GridCellButton::new("pw-missing-close")
-                                .icon(IconName::X)
-                                .label("Close")
-                                .tone(GridTone::Chrome)
-                                .border(CellBorder::Start)
-                                .on_click(move |_, window, cx| {
-                                    e_close.update(cx, |win, cx| {
-                                        win.close_window(window, cx);
-                                    });
-                                }),
-                        ),
+                    div().bg(chrome_bg).child(
+                        GridModalFooter::new()
+                            .tone(GridTone::Chrome)
+                            .child(
+                                GridCellButton::new("pw-missing-close")
+                                    .icon(IconName::X)
+                                    .label("Close")
+                                    .tone(GridTone::Chrome)
+                                    .border(CellBorder::Start)
+                                    .on_click(move |_, window, cx| {
+                                        e_close.update(cx, |win, cx| {
+                                            win.close_window(window, cx);
+                                        });
+                                    }),
+                            ),
+                    ),
                 )
                 .into_any_element()
         };
@@ -794,7 +869,7 @@ impl Render for DownloadProgressWindow {
                     win.close_window(window, cx);
                 }
             }))
-            .child(self.render_titlebar(filename_opt.as_deref(), cx))
+            .child(self.render_titlebar(cx))
             .child(body)
     }
 }
@@ -817,6 +892,7 @@ fn render_summary_header(
     palette: &ThemePalette,
     mono: SharedString,
 ) -> impl IntoElement {
+    let chrome_elevated = palette.chrome_elevated.hsla();
     let chrome_text = palette.chrome_text.hsla();
     let chrome_muted = palette.chrome_muted.hsla();
     let chrome_border = palette.chrome_border.hsla();
@@ -844,19 +920,57 @@ fn render_summary_header(
         "Not supported"
     };
     let display_url = row.final_url.as_deref().unwrap_or(&row.url).to_string();
+    let soft_border = chrome_border.opacity(0.6);
+
+    let table_cell = |label: &'static str, value: String, border_right: bool| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .px_3p5()
+            .py_2()
+            .when(border_right, |el| el.border_r_1().border_color(soft_border))
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .child(
+                div()
+                    .font_family(mono.clone())
+                    .text_size(TYPE_MICRO)
+                    .line_height(px(13.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(chrome_muted)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .font_family(mono.clone())
+                    .text_size(TYPE_BODY)
+                    .line_height(px(16.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(chrome_text)
+                    .truncate()
+                    .child(value),
+            )
+    };
 
     div()
+        .w_full()
         .flex()
         .flex_col()
-        .gap_1p5()
         .child(
             div()
+                .px_3p5()
+                .py_2()
+                .bg(chrome_elevated.opacity(0.5))
+                .border_b_1()
+                .border_color(soft_border)
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap_2()
+                .gap_3()
                 .child(
                     div()
+                        .min_w_0()
                         .font_family(mono.clone())
                         .text_size(TYPE_BODY)
                         .font_weight(FontWeight::SEMIBOLD)
@@ -868,33 +982,53 @@ fn render_summary_header(
         )
         .child(
             div()
-                .font_family(mono.clone())
-                .text_size(TYPE_MICRO)
-                .text_color(chrome_muted)
-                .truncate()
-                .child(display_url),
+                .px_3p5()
+                .py_1p5()
+                .border_b_1()
+                .border_color(soft_border)
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .font_family(mono.clone())
+                        .text_size(TYPE_MICRO)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(chrome_muted)
+                        .child("URL"),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .font_family(mono.clone())
+                        .text_size(TYPE_MICRO)
+                        .text_color(chrome_muted)
+                        .truncate()
+                        .child(display_url),
+                ),
         )
         .child(
             div()
-                .grid()
-                .grid_cols(3)
-                .gap_x_3()
-                .gap_y_0p5()
-                .pt_1()
-                .border_t_1()
-                .border_color(chrome_border)
-                .child(GridKvRow::new("SIZE", total_str))
-                .child(GridKvRow::new("DOWNLOADED", downloaded_str))
-                .child(GridKvRow::new("SPEED", stats.current_speed.clone()))
-                .child(GridKvRow::new("ETA", eta_str))
-                .child(GridKvRow::new("RESUME", resume_str))
-                .child(GridKvRow::new("WORKERS", stats.workers_label.clone())),
+                .flex()
+                .border_b_1()
+                .border_color(soft_border)
+                .child(table_cell("SIZE", total_str, true))
+                .child(table_cell("DOWNLOADED", downloaded_str, true))
+                .child(table_cell("SPEED", stats.current_speed.clone(), false)),
+        )
+        .child(
+            div()
+                .flex()
+                .child(table_cell("ETA", eta_str, true))
+                .child(table_cell("RESUME", resume_str.to_string(), true))
+                .child(table_cell("WORKERS", stats.workers_label.clone(), false)),
         )
 }
 
-fn render_status_and_connections_tab(
+fn render_status_tab(
     row: &DownloadRowView,
-    segments: &[SegmentProgress],
     speed_history: Option<&SpeedHistory>,
     stats: &InspectorStatsSummary,
     palette: &ThemePalette,
@@ -903,12 +1037,9 @@ fn render_status_and_connections_tab(
     let chrome_bg = palette.chrome_bg.hsla();
     let chrome_elevated = palette.chrome_elevated.hsla();
     let chrome_border = palette.chrome_border.hsla();
-    let chrome_text = palette.chrome_text.hsla();
     let chrome_muted = palette.chrome_muted.hsla();
     let live_color = palette.accent.hsla();
     let avg_color = palette.info.hsla();
-    let success = palette.success.hsla();
-    let accent = palette.accent.hsla();
 
     let samples: Vec<u64> = speed_history
         .map(|h| h.samples.iter().copied().collect())
@@ -925,25 +1056,26 @@ fn render_status_and_connections_tab(
     let scale_max = nice_speed_ceiling(peak);
     let is_active = row.state == DownloadState::Active;
 
-    let graph_panel = div()
-        .h(px(140.0))
-        .flex_shrink_0()
+    let soft_border = chrome_border.opacity(0.65);
+    div()
+        .flex_1()
+        .min_h(px(160.0))
         .flex()
         .flex_col()
         .border_1()
-        .border_color(chrome_border)
-        .bg(chrome_elevated)
+        .border_color(soft_border)
+        .bg(chrome_elevated.opacity(0.5))
         .child(
             div()
-                .px_2()
-                .py_1()
+                .px_2p5()
+                .py_1p5()
                 .border_b_1()
-                .border_color(chrome_border)
+                .border_color(soft_border)
                 .flex()
                 .items_center()
                 .justify_between()
                 .font_family(mono.clone())
-                .text_size(TYPE_HEADER)
+                .text_size(TYPE_MICRO)
                 .text_color(chrome_muted)
                 .child(
                     div()
@@ -979,8 +1111,8 @@ fn render_status_and_connections_tab(
                 .bg(chrome_bg)
                 .overflow_hidden()
                 .child(if samples.len() >= 2 {
-                    let grid_col = chrome_border.opacity(0.45);
-                    let area_col = live_color.opacity(0.14);
+                    let grid_col = chrome_border.opacity(0.28);
+                    let area_col = live_color.opacity(0.09);
                     let samples_c = samples.clone();
                     let avg_c = avg_series.clone();
                     div()
@@ -1021,7 +1153,7 @@ fn render_status_and_connections_tab(
                                 .absolute()
                                 .bottom_1()
                                 .right_1p5()
-                                .font_family(mono.clone())
+                                .font_family(mono)
                                 .text_size(TYPE_MICRO)
                                 .line_height(px(12.0))
                                 .text_color(chrome_muted)
@@ -1034,7 +1166,7 @@ fn render_status_and_connections_tab(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .font_family(mono.clone())
+                        .font_family(mono)
                         .text_size(TYPE_MICRO)
                         .text_color(chrome_muted)
                         .child(if is_active {
@@ -1044,24 +1176,48 @@ fn render_status_and_connections_tab(
                         })
                         .into_any_element()
                 }),
-        );
+        )
+        .into_any_element()
+}
+
+fn render_connections_tab(
+    row: &DownloadRowView,
+    segments: &[SegmentProgress],
+    scroll_handle: &ScrollHandle,
+    palette: &ThemePalette,
+    mono: SharedString,
+) -> AnyElement {
+    let chrome_bg = palette.chrome_bg.hsla();
+    let chrome_elevated = palette.chrome_elevated.hsla();
+    let chrome_border = palette.chrome_border.hsla();
+    let chrome_text = palette.chrome_text.hsla();
+    let chrome_muted = palette.chrome_muted.hsla();
+    let success = palette.success.hsla();
+    let accent = palette.accent.hsla();
+    let is_active = row.state == DownloadState::Active;
+    let soft_border = chrome_border.opacity(0.65);
+
+    let has_overflow = scroll_handle.max_offset().y > px(0.5);
+    let right_gutter = if has_overflow { px(14.0) } else { px(0.0) };
+    let row_pr = px(10.0) + right_gutter;
 
     let segments_header = div()
-        .px_2()
-        .py_1()
-        .bg(chrome_elevated)
+        .pl_2p5()
+        .pr(row_pr)
+        .py_1p5()
+        .bg(chrome_elevated.opacity(0.5))
         .border_b_1()
-        .border_color(chrome_border)
-        .grid()
-        .grid_cols(4)
-        .gap_2()
+        .border_color(soft_border)
+        .flex()
+        .items_center()
+        .gap_3()
         .font_family(mono.clone())
-        .text_size(TYPE_HEADER)
+        .text_size(TYPE_MICRO)
         .text_color(chrome_muted)
-        .child("SEG")
-        .child("BYTE RANGE")
-        .child("DOWNLOADED")
-        .child("STATUS");
+        .child(div().w(px(48.0)).flex_shrink_0().child("SEG"))
+        .child(div().flex_1().min_w_0().child("BYTE RANGE"))
+        .child(div().flex_1().min_w_0().child("DOWNLOADED"))
+        .child(div().w(px(68.0)).flex_shrink_0().child("STATUS"));
 
     let segments_body = if segments.is_empty() {
         div()
@@ -1069,18 +1225,23 @@ fn render_status_and_connections_tab(
             .flex()
             .items_center()
             .justify_center()
-            .font_family(mono.clone())
+            .font_family(mono)
             .text_size(TYPE_MICRO)
             .text_color(chrome_muted)
             .child("No segment connections recorded")
             .into_any_element()
     } else {
         div()
-            .id("progress-window-segments-scroll")
+            .relative()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .children(segments.iter().map(|seg| {
+            .child(
+                div()
+                    .id("progress-window-segments-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(scroll_handle)
+                    .children(segments.iter().map(|seg| {
                 let downloaded = seg.cursor.saturating_sub(seg.start);
                 let span = seg.end.map(|e| e.saturating_sub(seg.start));
                 let range_label = match seg.end {
@@ -1103,22 +1264,24 @@ fn render_status_and_connections_tab(
                 };
 
                 div()
-                    .px_2()
-                    .py_1()
+                    .pl_2p5()
+                    .pr(row_pr)
+                    .py_1p5()
                     .border_b_1()
-                    .border_color(chrome_border.opacity(0.5))
-                    .grid()
-                    .grid_cols(4)
-                    .gap_2()
+                    .border_color(chrome_border.opacity(0.35))
+                    .flex()
                     .items_center()
+                    .gap_3()
                     .font_family(mono.clone())
                     .text_size(TYPE_MICRO)
                     .text_color(chrome_text)
-                    .child(format!("#{}", seg.id))
-                    .child(div().truncate().child(range_label))
-                    .child(div().truncate().child(downloaded_label))
+                    .child(div().w(px(48.0)).flex_shrink_0().child(format!("#{}", seg.id)))
+                    .child(div().flex_1().min_w_0().truncate().child(range_label))
+                    .child(div().flex_1().min_w_0().truncate().child(downloaded_label))
                     .child(
                         div()
+                            .w(px(68.0))
+                            .flex_shrink_0()
                             .flex()
                             .items_center()
                             .gap_1()
@@ -1126,7 +1289,27 @@ fn render_status_and_connections_tab(
                             .child(GridStatusDot::new(seg_color))
                             .child(seg_status),
                     )
-            }))
+                    })),
+            )
+            .when(has_overflow, |el| {
+                el.child(
+                    div()
+                        .id("pw-segments-scrollbar-rail")
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .bottom_0()
+                        .w(px(14.0))
+                        .border_l_1()
+                        .border_color(soft_border)
+                        .bg(chrome_elevated.opacity(0.5))
+                        .child(
+                            Scrollbar::new(scroll_handle)
+                                .axis(Axis::Vertical)
+                                .mode(ScrollbarMode::Always),
+                        ),
+                )
+            })
             .into_any_element()
     };
 
@@ -1135,20 +1318,11 @@ fn render_status_and_connections_tab(
         .min_h_0()
         .flex()
         .flex_col()
-        .gap_2p5()
-        .child(graph_panel)
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .border_1()
-                .border_color(chrome_border)
-                .bg(chrome_bg)
-                .child(segments_header)
-                .child(segments_body),
-        )
+        .border_1()
+        .border_color(soft_border)
+        .bg(chrome_bg)
+        .child(segments_header)
+        .child(segments_body)
         .into_any_element()
 }
 
@@ -1214,16 +1388,21 @@ impl DownloadProgressWindow {
             );
         }
 
-        div()
+        let soft_border = palette.chrome_border.hsla().opacity(0.55);
+        let chrome_muted = palette.chrome_muted.hsla();
+        let chrome_text = palette.chrome_text.hsla();
+
+        ScrollArea::new("pw-speed-scroll")
+            .mode(ScrollbarMode::Always)
             .flex_1()
             .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .border_1()
-            .border_color(palette.chrome_border.hsla())
-            .bg(palette.chrome_elevated.hsla())
-            .p_3()
+            .child(
+                div()
+                    .w_full()
+                    .min_h_full()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
             .child(
                 div()
                     .flex()
@@ -1240,13 +1419,13 @@ impl DownloadProgressWindow {
                                     .font_family(mono.clone())
                                     .text_size(TYPE_HEADER)
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(palette.chrome_text.hsla())
+                                    .text_color(chrome_text)
                                     .child("Enable Speed Limiter"),
                             )
                             .child(
                                 div()
                                     .text_size(TYPE_MICRO)
-                                    .text_color(palette.chrome_muted.hsla())
+                                    .text_color(chrome_muted)
                                     .child("Cap bandwidth for this download live without affecting other transfers."),
                             ),
                     )
@@ -1279,7 +1458,7 @@ impl DownloadProgressWindow {
                     .child(
                         div()
                             .text_size(TYPE_BODY)
-                            .text_color(palette.chrome_text.hsla())
+                            .text_color(chrome_text)
                             .child("Maximum Speed (KiB/s, 0 = unlimited)"),
                     )
                     .child(
@@ -1327,7 +1506,7 @@ impl DownloadProgressWindow {
                         div()
                             .font_family(mono.clone())
                             .text_size(TYPE_MICRO)
-                            .text_color(palette.chrome_muted.hsla())
+                            .text_color(chrome_muted)
                             .child("QUICK PRESETS"),
                     )
                     .child(preset_row),
@@ -1335,14 +1514,57 @@ impl DownloadProgressWindow {
             .child(
                 div()
                     .mt_auto()
-                    .pt_2()
+                    .pt_2p5()
                     .border_t_1()
-                    .border_color(palette.chrome_border.hsla())
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(GridKvRow::new("PER-DOWNLOAD CAP", current_cap_label))
-                    .child(GridKvRow::new("EFFECTIVE CAP", effective_cap_label)),
+                    .border_color(soft_border)
+                    .grid()
+                    .grid_cols(2)
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(chrome_muted)
+                                    .child("PER-DOWNLOAD CAP"),
+                            )
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_size(TYPE_BODY)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(chrome_text)
+                                    .truncate()
+                                    .child(current_cap_label),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(chrome_muted)
+                                    .child("EFFECTIVE CAP"),
+                            )
+                            .child(
+                                div()
+                                    .font_family(mono)
+                                    .text_size(TYPE_BODY)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(chrome_text)
+                                    .truncate()
+                                    .child(effective_cap_label),
+                            ),
+                    ),
+            ),
             )
             .into_any_element()
     }
@@ -1350,29 +1572,24 @@ impl DownloadProgressWindow {
 
 fn render_options_on_completion_tab(
     options: &ProgressWindowCompletionOptions,
-    state: DownloadState,
     window_entity: Entity<DownloadProgressWindow>,
     palette: &ThemePalette,
-    mono: SharedString,
 ) -> AnyElement {
-    let chrome_elevated = palette.chrome_elevated.hsla();
     let chrome_border = palette.chrome_border.hsla();
-    let chrome_text = palette.chrome_text.hsla();
     let chrome_muted = palette.chrome_muted.hsla();
 
     let e_close = window_entity.clone();
     let e_open_file = window_entity.clone();
     let e_open_folder = window_entity;
 
-    let option_row = |el: AnyElement, desc: &'static str| {
+    let soft_border = chrome_border.opacity(0.55);
+    let option_row = |el: AnyElement, desc: &'static str, has_border: bool| {
         div()
-            .px_3()
             .py_2()
-            .border_b_1()
-            .border_color(chrome_border)
+            .when(has_border, |d| d.border_b_1().border_color(soft_border))
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_0p5()
             .child(el)
             .child(
                 div()
@@ -1383,37 +1600,21 @@ fn render_options_on_completion_tab(
             )
     };
 
-    let status_note = if state == DownloadState::Completed {
-        "Download is already Completed. Use Open / Open Folder / Close in the footer below."
-    } else {
-        "Checked actions execute automatically when this download transitions to Completed. Leave 'Close window when done' unchecked to keep Open / Open Folder / Close controls visible."
-    };
-
-    div()
+    ScrollArea::new("pw-options-scroll")
+        .mode(ScrollbarMode::Always)
         .flex_1()
         .min_h_0()
-        .flex()
-        .flex_col()
-        .gap_2p5()
         .child(
             div()
-                .border_1()
-                .border_color(chrome_border)
-                .bg(chrome_elevated)
+                .w_full()
+                .min_h_full()
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .px_3()
-                        .py_1p5()
-                        .border_b_1()
-                        .border_color(chrome_border)
-                        .font_family(mono.clone())
-                        .text_size(TYPE_HEADER)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(chrome_text)
-                        .child("ON COMPLETION"),
-                )
+                .gap_2()
+        .child(
+            div()
+                .flex()
+                .flex_col()
                 .child(option_row(
                     Checkbox::new("pw-opt-close-on-complete")
                         .label("Close window when done")
@@ -1427,6 +1628,7 @@ fn render_options_on_completion_tab(
                         })
                         .into_any_element(),
                     "Automatically close this Download Progress Window after completion actions run.",
+                    true,
                 ))
                 .child(option_row(
                     Checkbox::new("pw-opt-open-file")
@@ -1441,46 +1643,24 @@ fn render_options_on_completion_tab(
                         })
                         .into_any_element(),
                     "Launch the downloaded file with the system default application upon completion.",
+                    true,
                 ))
-                .child(
-                    div()
-                        .px_3()
-                        .py_2()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            Checkbox::new("pw-opt-open-folder")
-                                .label("Open folder when done")
-                                .checked(options.open_folder_on_complete)
-                                .on_change(move |next, _, cx| {
-                                    e_open_folder.update(cx, |win, cx| {
-                                        win.completion_options.open_folder_on_complete =
-                                            next == CheckboxState::Checked;
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                        .child(
-                            div()
-                                .pl(px(24.0))
-                                .text_size(TYPE_MICRO)
-                                .text_color(chrome_muted)
-                                .child("Reveal the downloaded file in the system file manager upon completion."),
-                        ),
-                ),
-        )
-        .child(
-            div()
-                .px_3()
-                .py_2()
-                .border_1()
-                .border_color(chrome_border)
-                .bg(chrome_elevated)
-                .font_family(mono)
-                .text_size(TYPE_MICRO)
-                .text_color(chrome_muted)
-                .child(status_note),
+                .child(option_row(
+                    Checkbox::new("pw-opt-open-folder")
+                        .label("Open folder when done")
+                        .checked(options.open_folder_on_complete)
+                        .on_change(move |next, _, cx| {
+                            e_open_folder.update(cx, |win, cx| {
+                                win.completion_options.open_folder_on_complete =
+                                    next == CheckboxState::Checked;
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                    "Reveal the downloaded file in the system file manager upon completion.",
+                    false,
+                )),
+        ),
         )
         .into_any_element()
 }
@@ -1582,8 +1762,8 @@ impl DownloadProgressWindow {
 
         let metadata_section = div()
             .border_1()
-            .border_color(chrome_border)
-            .bg(chrome_elevated)
+            .border_color(chrome_border.opacity(0.65))
+            .bg(chrome_elevated.opacity(0.5))
             .flex()
             .flex_col()
             .child(
@@ -1657,8 +1837,8 @@ impl DownloadProgressWindow {
 
         let checksum_section = div()
             .border_1()
-            .border_color(chrome_border)
-            .bg(chrome_elevated)
+            .border_color(chrome_border.opacity(0.65))
+            .bg(chrome_elevated.opacity(0.5))
             .flex()
             .flex_col()
             .gap_2()
@@ -1837,16 +2017,23 @@ impl DownloadProgressWindow {
                 )
             });
 
-        div()
-            .id("pw-details-scroll")
+        let has_scrollbar = self.details_scroll.max_offset().y > px(0.5);
+
+        ScrollArea::new("pw-details-scroll")
+            .mode(ScrollbarMode::Always)
+            .handle(&self.details_scroll)
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_2p5()
-            .child(metadata_section)
-            .child(checksum_section)
+            .child(
+                div()
+                    .w_full()
+                    .pr(if has_scrollbar { px(16.0) } else { px(0.0) })
+                    .flex()
+                    .flex_col()
+                    .gap_2p5()
+                    .child(metadata_section)
+                    .child(checksum_section),
+            )
             .into_any_element()
     }
 }

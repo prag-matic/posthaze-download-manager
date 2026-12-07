@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chronophoto_ui::components::actions::{GridBoxedButton, GridCellButton};
-use chronophoto_ui::components::forms::GridInputBox;
-use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack, GridSelectionBar};
+use chronophoto_ui::components::forms::{Checkbox, CheckboxState, GridInputBox};
+use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack};
 use chronophoto_ui::components::layout::EmptyState;
 use chronophoto_ui::components::menus::ChronoContextMenuExt as _;
 use chronophoto_ui::components::navigation::{
@@ -32,10 +32,11 @@ use crate::view_model::{
     format_speed, progress_bar_colors, state_icon,
 };
 
+const COL_SELECT: f32 = 36.0;
+const COL_SIZE: f32 = 88.0;
 const COL_STATE: f32 = 104.0;
 const COL_SPEED: f32 = 90.0;
-const COL_ETA: f32 = 64.0;
-const COL_SEGS: f32 = 48.0;
+const COL_ETA: f32 = 76.0;
 const ACTION_ICON_CELL_W: f32 = 31.0;
 const ACTION_RESTART_CELL_W: f32 = 88.0;
 const MIN_ACTIONS_COL_W: f32 = 62.0;
@@ -646,6 +647,20 @@ impl PosthazeApp {
             &palette,
         );
 
+        let selected_visible_count = visible_ids
+            .iter()
+            .filter(|id| self.queue.is_selected(id))
+            .count();
+        let header_check_state = if selected_visible_count == 0 {
+            CheckboxState::Unchecked
+        } else if selected_visible_count >= visible_ids.len() {
+            CheckboxState::Checked
+        } else {
+            CheckboxState::Indeterminate
+        };
+        let visible_ids_for_hdr = visible_ids.clone();
+        let entity_for_hdr_check = entity.clone();
+
         div()
             .flex_1()
             .flex()
@@ -657,7 +672,6 @@ impl PosthazeApp {
                     .h(px(28.0))
                     .flex()
                     .items_center()
-                    .pl_4()
                     .pr(right_gutter)
                     .bg(surface_header_bg)
                     .border_b_1()
@@ -667,46 +681,63 @@ impl PosthazeApp {
                     .line_height(px(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(surface_muted)
-                    .child(self.header_cell("State", Some(COL_STATE), SortColumn::State, cx))
-                    .child(self.header_cell("Filename", None, SortColumn::Filename, cx))
+                    .child(
+                        div()
+                            .w(px(COL_SELECT))
+                            .flex_shrink_0()
+                            .h_full()
+                            .border_r_1()
+                            .border_color(surface_border)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Checkbox::new("tbl-select-all")
+                                    .state(header_check_state)
+                                    .accessibility_label("Select all visible downloads")
+                                    .on_change(move |next, _, cx| {
+                                        entity_for_hdr_check.update(cx, |app, cx| {
+                                            if next == CheckboxState::Checked {
+                                                app.queue.select_all(&visible_ids_for_hdr);
+                                            } else {
+                                                app.queue.clear_selection();
+                                            }
+                                            cx.notify();
+                                        });
+                                    }),
+                            ),
+                    )
+                    .child(self.header_cell("Name", None, SortColumn::Filename, false, cx))
+                    .child(self.header_cell("Size", Some(COL_SIZE), SortColumn::Size, false, cx))
+                    .child(self.header_cell("Status", Some(COL_STATE), SortColumn::State, true, cx))
                     .child(self.header_cell(
                         "Progress",
                         Some(profile.progress_col_width),
                         SortColumn::Progress,
+                        false,
                         cx,
                     ))
                     .when(profile.show_speed, |el| {
-                        el.child(self.header_cell("Speed", Some(COL_SPEED), SortColumn::Speed, cx))
+                        el.child(self.header_cell("Speed", Some(COL_SPEED), SortColumn::Speed, false, cx))
                     })
                     .when(profile.show_eta, |el| {
                         el.child(
                             div()
                                 .w(px(COL_ETA))
+                                .flex_shrink_0()
                                 .h_full()
                                 .flex()
                                 .items_center()
                                 .px_2()
                                 .border_r_1()
                                 .border_color(surface_border)
-                                .child("ETA"),
-                        )
-                    })
-                    .when(profile.show_segs, |el| {
-                        el.child(
-                            div()
-                                .w(px(COL_SEGS))
-                                .h_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .border_r_1()
-                                .border_color(surface_border)
-                                .child("Segs"),
+                                .child("Time Left"),
                         )
                     })
                     .child(
                         div()
                             .w(px(actions_col_w))
+                            .flex_shrink_0()
                             .h_full()
                             .pr_2()
                             .flex()
@@ -756,42 +787,54 @@ impl PosthazeApp {
         title: &'static str,
         width: Option<f32>,
         col: SortColumn,
+        centered: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let palette = cx.chrono().palette;
         let surface_border = palette.surface_border.hsla();
         let surface_text = palette.surface_text.hsla();
+        let accent = palette.accent.hsla();
+        let is_sorted = self.sort_col == col;
 
-        let sort_icon = if self.sort_col == col {
-            Some(match self.sort_dir {
-                SortDirection::Ascending => IconName::ChevronUp,
-                SortDirection::Descending => IconName::ChevronDown,
-            })
-        } else {
-            None
-        };
+        let sort_icon = is_sorted.then_some(match self.sort_dir {
+            SortDirection::Ascending => IconName::ChevronUp,
+            SortDirection::Descending => IconName::ChevronDown,
+        });
         let base = div()
             .id(SharedString::from(format!("hdr-{title}")))
+            .relative()
             .h_full()
             .flex()
             .items_center()
+            .when(centered, |el| el.justify_center())
             .gap_1()
-            .pr_2()
+            .px_2()
             .border_r_1()
             .border_color(surface_border)
+            .when(is_sorted, |el| el.text_color(surface_text))
             .cursor_pointer()
             .hover(move |s| s.text_color(surface_text))
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.toggle_sort(col, cx);
             }))
+            .when(is_sorted, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(2.0))
+                        .bg(accent),
+                )
+            })
             .child(title)
             .when_some(sort_icon, |el, icon| {
-                el.child(Icon::new(icon).size(px(14.0)).text_color(surface_text))
+                el.child(Icon::new(icon).size(px(13.0)).text_color(accent))
             });
         match width {
-            Some(w) if col == SortColumn::State => base.w(px(w)).into_any_element(),
-            Some(w) => base.w(px(w)).pl_2().into_any_element(),
-            None => base.flex_1().min_w(px(120.0)).pl_2().pr_3().into_any_element(),
+            Some(w) => base.w(px(w)).flex_shrink_0().into_any_element(),
+            None => base.flex_1().min_w(px(140.0)).pr_3().into_any_element(),
         }
     }
 
@@ -960,24 +1003,97 @@ impl PosthazeApp {
                     });
                 })
             })
-            // 3px selection bar + 13px margin = 16px left offset matching header px_4
+            // Select checkbox
+            .child({
+                let id_chk = row.id.clone();
+                let entity_chk = cx.entity().clone();
+                div()
+                    .id(SharedString::from(format!("sel-{}", row.id.as_str())))
+                    .w(px(COL_SELECT))
+                    .flex_shrink_0()
+                    .h_full()
+                    .border_r_1()
+                    .border_color(surface_border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        Checkbox::new(SharedString::from(format!("chk-{}", row.id.as_str())))
+                            .checked(is_selected)
+                            .accessibility_label(format!("Select {}", row.filename))
+                            .on_change(move |_, _, cx| {
+                                entity_chk.update(cx, |app, cx| {
+                                    app.queue.toggle_select(id_chk.clone());
+                                    cx.notify();
+                                });
+                            }),
+                    )
+            })
+            // Name
+            .child({
+                let full_name = row.filename.clone();
+                div()
+                    .id(SharedString::from(format!("name-{}", row.id.as_str())))
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .pl_2()
+                    .pr_3()
+                    .border_r_1()
+                    .border_color(surface_border)
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .tooltip(move |window, cx| Tooltip::new(full_name.clone()).build(window, cx))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_size(TYPE_ROW_PRIMARY)
+                            .line_height(px(18.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(surface_text)
+                            .truncate()
+                            .child(row.filename.clone()),
+                    )
+            })
+            // Size
             .child(
-                div().mr(px(13.0)).h_full().child(
-                    GridSelectionBar::new(is_selected).when(is_selected, |b| b.bg(surface_text)),
-                ),
+                div()
+                    .w(px(COL_SIZE))
+                    .flex_shrink_0()
+                    .h_full()
+                    .px_2()
+                    .border_r_1()
+                    .border_color(surface_border)
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .font_family(mono.clone())
+                    .text_size(TYPE_BODY)
+                    .line_height(px(16.0))
+                    .text_color(surface_muted)
+                    .child(
+                        row.total_bytes
+                            .map(format_bytes)
+                            .unwrap_or_else(|| "—".to_string()),
+                    ),
             )
-            // State + FIFO rank badge
+            // Status (centered)
             .child(
                 div()
                     .id(SharedString::from(format!("state-{}", row.id.as_str())))
                     .w(px(COL_STATE))
                     .flex_shrink_0()
                     .h_full()
-                    .pr_2()
+                    .px_2()
                     .border_r_1()
                     .border_color(surface_border)
                     .flex()
                     .items_center()
+                    .justify_center()
                     .overflow_hidden()
                     .gap_1p5()
                     .font_family(mono.clone())
@@ -1000,26 +1116,6 @@ impl PosthazeApp {
                     } else {
                         div().child(label).into_any_element()
                     }),
-            )
-            // Filename
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .pl_2()
-                    .pr_3()
-                    .border_r_1()
-                    .border_color(surface_border)
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .text_size(TYPE_ROW_PRIMARY)
-                    .line_height(px(18.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(surface_text)
-                    .truncate()
-                    .child(row.filename.clone()),
             )
             // Dual-tone progress bar + byte/percent readout
             .child(
@@ -1137,7 +1233,7 @@ impl PosthazeApp {
                         .child(format_speed(row.bytes_per_sec)),
                 )
             })
-            // ETA
+            // Time Left
             .when(profile.show_eta, |el| {
                 el.child(
                     div()
@@ -1155,30 +1251,6 @@ impl PosthazeApp {
                         .line_height(px(16.0))
                         .text_color(surface_muted)
                         .child(format_eta(row.eta_secs)),
-                )
-            })
-            // Segments
-            .when(profile.show_segs, |el| {
-                el.child(
-                    div()
-                        .w(px(COL_SEGS))
-                        .flex_shrink_0()
-                        .h_full()
-                        .border_r_1()
-                        .border_color(surface_border)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .overflow_hidden()
-                        .font_family(mono)
-                        .text_size(TYPE_BODY)
-                        .line_height(px(16.0))
-                        .text_color(surface_muted)
-                        .child(if row.segment_count == 0 {
-                            "—".to_string()
-                        } else {
-                            row.segment_count.to_string()
-                        }),
                 )
             })
             // Inline Actions

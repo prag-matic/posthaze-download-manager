@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="assets/git_banner.png" alt="Posthaze Download Manager" width="100%" />
+<img src="assets/git_banner_mica_dark.png" alt="Posthaze Download Manager" width="100%" />
 
 <br />
 <br />
 
-**A fast, lightweight Windows 10/11 & Linux download manager built in Rust.**  
-Multi-connection acceleration, crash-safe resume, native Windows 11 Mica themes, and one-click Chrome/Edge/Brave browser capture—without Electron bloat.
+**Finish large downloads faster and pick up right where they left off.**  
+Posthaze is a native Rust download manager for Windows 10/11 and Linux. It splits files across parallel connections, saves progress continuously to SQLite, and captures downloads from Chrome, Edge, and Brave with your login session intact.
 
 <p>
   <a href="https://github.com/prag-matic/posthaze-download-manager/releases/latest"><img src="https://img.shields.io/github/v/release/prag-matic/posthaze-download-manager?style=flat-square&color=E58A35" alt="Latest Release" /></a>
@@ -15,7 +15,7 @@ Multi-connection acceleration, crash-safe resume, native Windows 11 Mica themes,
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22C55E?style=flat-square" alt="License: MIT" /></a>
 </p>
 
-[**Download**](https://github.com/prag-matic/posthaze-download-manager/releases/latest) · [**Features**](#features) · [**Browser Extension**](#browser-extension-chrome--edge--brave) · [**Benchmarks**](#benchmarks) · [**Technical Details**](#technical-details--build-from-source) · [**Docs**](docs/README.md)
+[**Download Latest Release**](https://github.com/prag-matic/posthaze-download-manager/releases/latest) · [**What It Does**](#what-it-does) · [**Install**](#install) · [**Browser Extension**](#connect-chrome-edge-or-brave) · [**Benchmarks**](#measured-performance) · [**Build from Source**](#technical-details--build-from-source) · [**Docs**](docs/README.md)
 
 </div>
 
@@ -23,108 +23,140 @@ Multi-connection acceleration, crash-safe resume, native Windows 11 Mica themes,
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/posthaze-chronophotographic.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/posthaze-archival-light.png">
-    <img src="docs/screenshots/posthaze-chronophotographic.png" alt="Posthaze Download Manager — Desktop Interface" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/themes/posthaze-ui-chronophotographic.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/themes/posthaze-ui-archival.png">
+    <img src="assets/themes/posthaze-ui-chronophotographic.png" alt="Posthaze Download Manager — Desktop Interface" width="100%">
   </picture>
 </p>
 
 <details>
-<summary><b>More screenshots (Windows 11 Mica Dark &amp; Windows 11 Installer)</b></summary>
+<summary><b>More screenshots (Windows 11 Mica, Built-in Themes &amp; App Windows)</b></summary>
 
 <br />
 
 **Windows 11 Mica Dark**
-![Posthaze — Windows 11 Mica Dark](docs/screenshots/posthaze-mica-dark.png)
+![Posthaze — Windows 11 Mica Dark](assets/themes/posthaze-ui-mica-dark.png)
 
-**Windows 11 Installer (adapts to Windows Light & Dark mode)**
+**Windows 11 Mica Light**
+![Posthaze — Windows 11 Mica Light](assets/themes/posthaze-ui-mica-light.png)
+
+**Built-in Themes (Blueprint Cyanotype, Phosphor Amber, Nordic Frost, Archival Paper)**
 <p align="center">
-  <img src="docs/screenshots/installer-welcome.png" alt="Posthaze Setup — Welcome" width="48%" />
-  <img src="docs/screenshots/installer-options.png" alt="Posthaze Setup — Options" width="48%" />
+  <img src="assets/themes/posthaze-ui-cyanotype.png" alt="Posthaze — Blueprint Cyanotype" width="49%" />
+  <img src="assets/themes/posthaze-ui-phosphor.png" alt="Posthaze — Phosphor Amber" width="49%" />
+  <img src="assets/themes/posthaze-ui-nordic.png" alt="Posthaze — Nordic Frost" width="49%" />
+  <img src="assets/themes/posthaze-ui-archival.png" alt="Posthaze — Archival Paper" width="49%" />
+</p>
+
+**Progress Window, Pre-Flight, Settings & Browser Extension**
+<p align="center">
+  <img src="docs/screenshots/posthaze-ui-micaDark-progress-window.png" alt="Posthaze — IDM-Style Progress Window" width="48%" />
+  <img src="docs/screenshots/posthaze-ui-preflight-window.png" alt="Posthaze — Pre-Flight Window" width="48%" />
+  <img src="docs/screenshots/posthaze-ui-micaDark-settings.png" alt="Posthaze — Settings Window" width="48%" />
+  <img src="docs/screenshots/posthaze-browser-extension.png" alt="Posthaze — Browser Extension" width="48%" />
 </p>
 
 </details>
 
 ---
 
-## Features
+## What it does
 
-- **Faster downloads automatically:** Splits files across parallel connections and dynamically reassigns idle workers to finish slow segments (**3.17× faster** than static splitting in real-world tests).
-- **Crash-safe pause & resume:** Progress is saved continuously to a local SQLite database. Pause anytime, reboot, or recover from dropped connections without losing downloaded data.
-- **Native Windows feel, tiny footprint:** Pure Rust and GPU-accelerated GPUI—uses **~86 MiB RAM** and **0% CPU** when minimized to the System Tray, even with 500 downloads in your queue.
-- **Browser capture for Chrome, Edge & Brave:** Send downloads and right-click links—along with login cookies, referrers, and headers—straight into Posthaze.
-- **8 built-in themes + Windows 11 Mica:** Includes **Mica (System)**, **Mica Dark**, **Mica Light**, and 5 opaque themes (with automatic fallback on Windows 10).
-- **Download Workflows & IDM-Style Progress Window:** Choose between the **Pre-Flight** confirmation window, **Auto-Start to UI**, or an **IDM-Style Progress Window** with live throughput oscilloscope, per-segment connection telemetry, per-download speed limiter, completion actions, and checksum verification ([guide](docs/download-workflows.md)).
-- **Power-user controls:** **`Ctrl+K` Command Palette**, speed limits, HTTP/HTTPS/SOCKS5 proxies, custom headers, **Paste as cURL**, FIFO queues, **Verify Checksum** integrity checks, Recycle Bin support, non-blocking in-app toasts & native Windows notifications, System Tray mode, and a full CLI (`posthaze-cli`).
-- **Verified auto-updates:** Checks GitHub Releases and verifies every installer with both **Ed25519** signatures and **SHA-256** checksums before upgrading.
+### Saturate your connection instead of stalling at 95%
+Most multi-connection downloaders split a file into fixed chunks at the start. If one connection hits a slow route, the other workers sit idle while you wait on the last piece. Posthaze splits files dynamically and reassigns idle workers to help finish slow segments. In real-world testing on a 115.46 MiB GitHub MSI at 8 connections, dynamic work-stealing cut transfer time from `38.35 s` to `12.08 s` (**3.17× faster**).
+
+### Pause, reboot, or drop Wi-Fi without losing progress
+Every downloaded chunk is written directly to its position in a `.part` file and recorded in a local SQLite database. Pause a 20 GiB file mid-transfer, shut down your PC, or recover from a dropped network connection, then resume from the exact byte you left off.
+
+### Hand off downloads straight from Chrome, Edge, or Brave
+Install the bundled Manifest V3 extension and Posthaze intercepts browser downloads and right-click links along with your login cookies (including incognito and CHIPS partitioned cookies), `Referer`, and `User-Agent` headers.
+- Hold **`Alt+Click`** on any link to let the browser download it normally.
+- Click **Exclude Site** in the toolbar popup to skip specific domains.
+- If Posthaze is closed when a download starts, the browser keeps your original transfer running untouched.
+
+### Choose how each download runs
+Pick your default workflow in **Settings → Workflows**, or override it per source ([workflow guide](docs/download-workflows.md)):
+- **Pre-Flight:** Probes the URL first so you can inspect the filename, file size, and server headers, change the save folder, and adjust worker count before starting.
+- **Auto-Start:** Skips the prompt, routes the file into your configured category folder, and starts downloading immediately.
+- **IDM-Style Progress Window:** Opens a dedicated window per download with a live speed graph, per-connection status table, per-download speed limit, checksum verification, and completion actions (*Open file*, *Open folder*, or *Close window*).
+
+### Stay light in the background
+Posthaze is written in Rust with GPU-accelerated GPUI rendering and 8 built-in themes, including **Mica (System)**, **Mica Dark**, and **Mica Light** on Windows 11 (with automatic opaque fallback on Windows 10). When minimized to the System Tray with 500 downloads in the queue, it uses **86.73 MiB of RAM** and **0.0000 s of CPU**.
+
+### Organize, verify, and automate
+- Sort incoming files automatically into folders (`Archives`, `Video`, `Audio`, `Documents`, `Programs`, `General`, or custom categories) using file-extension and URL/host rules.
+- Paste raw URLs or `cURL` commands into the standalone **Add URL** window (`Ctrl+N`), and jump to any action with the **`Ctrl+K` Command Palette**.
+- Route traffic through HTTP, HTTPS, or SOCKS5 proxies, cap global or per-download bandwidth, and drag completed files straight out of the queue into Windows Explorer.
+- Verify finished downloads against `BLAKE3`, `SHA-256`, `SHA-512`, `SHA-1`, `MD5`, or `CRC32` hashes in one pass, delete safely to the Windows Recycle Bin, and receive **Ed25519 + SHA-256** verified auto-updates from GitHub Releases.
+- Script or schedule transfers from the terminal with `posthaze-cli`.
 
 ---
 
-## Quick Install
+## Install
 
-Grab the latest build from [**GitHub Releases**](https://github.com/prag-matic/posthaze-download-manager/releases/latest) (Windows 10 1809+ / Windows 11 x64, or Linux x64):
+Download the latest release for **Windows 10 (1809+) / Windows 11 x64** or **Linux x64** from [**GitHub Releases**](https://github.com/prag-matic/posthaze-download-manager/releases/latest):
 
-| Option | File | Best For |
+| Package | File | Best For |
 |---|---|---|
-| **Windows Installer** | `posthaze-*-windows-x64-setup.exe` | Most Windows users. Per-user install (no admin needed), Start Menu shortcuts, adds `posthaze-cli` to `PATH`, bundles the browser extension, and supports one-click auto-updates. |
-| **Windows Portable ZIP** | `posthaze-*-windows-x64-portable.zip` | USB drives or zero-install Windows setups. Extract and run anywhere—keeps all database files and logs inside `./data/`. |
-| **Linux `.deb` Package** | `posthaze_*_amd64.deb` | Debian/Ubuntu users. Installs `posthaze-ui` and `posthaze-cli` into `/usr/bin/` with `.desktop` entry and icons. |
-| **Linux `AppImage`** | `posthaze-*-x86_64.AppImage` | Single-file executable for any modern Linux distro (`chmod +x` and run). |
-| **Linux Portable `.tar.gz`** | `posthaze-*-linux-x64.tar.gz` | Portable Linux archive with `posthaze.portable`, `.desktop` file, icons, and browser extension. |
+| **Windows Installer** | `posthaze-*-windows-x64-setup.exe` | Most Windows users. Installs per-user (no admin required), creates Start Menu shortcuts, adds `posthaze-cli` to `PATH`, bundles the browser extension, and supports one-click auto-updates. |
+| **Windows Portable ZIP** | `posthaze-*-windows-x64-portable.zip` | USB drives or zero-install setups. Extract anywhere and keep your database, settings, and logs inside `./data/`. |
+| **Linux `.deb` Package** | `posthaze_*_amd64.deb` | Debian and Ubuntu. Installs `posthaze-ui` and `posthaze-cli` into `/usr/bin/` with a `.desktop` entry and icons. |
+| **Linux `AppImage`** | `posthaze-*-x86_64.AppImage` | Any modern Linux distribution (`chmod +x` and run). |
+| **Linux Portable `.tar.gz`** | `posthaze-*-linux-x64.tar.gz` | Portable Linux archive with `posthaze.portable`, `.desktop` file, icons, and the browser extension. |
 
 > [!NOTE]
-> **Windows SmartScreen:** Release binaries do not currently use a paid Authenticode certificate. If Windows SmartScreen warns you on first run, check the file hash against `SHA256SUMS.txt` on the release page, then click **More info → Run anyway**:
+> **Windows SmartScreen:** Release binaries are not signed with a paid Authenticode certificate yet. If SmartScreen prompts on first launch, verify the file against `SHA256SUMS.txt` on the release page, then click **More info → Run anyway**:
 > ```powershell
-> Get-FileHash .\posthaze-0.2.3-windows-x64-setup.exe -Algorithm SHA256
+> Get-FileHash .\posthaze-0.3.2-windows-x64-setup.exe -Algorithm SHA256
 > ```
 
 ---
 
-## Browser Extension (Chrome / Edge / Brave)
+## Connect Chrome, Edge, or Brave
 
-Posthaze ships with a Manifest V3 extension in `extensions/chrome/` (bundled inside the Windows Installer at `%LOCALAPPDATA%\Programs\Posthaze\extensions\chrome` and inside the Portable ZIP).
+The Manifest V3 browser extension lives in `extensions/chrome/` (included in the Windows Installer at `%LOCALAPPDATA%\Programs\Posthaze\extensions\chrome` and inside the Portable ZIP):
 
 1. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`).
-2. Turn on **Developer mode**, click **Load unpacked**, and pick the `extensions/chrome/` folder (pinned to deterministic Extension ID `eiophahfcjidkfgdddgejjglglaopahi`).
-3. Open **Posthaze → Settings → Integrations** and click **REGISTER NATIVE HOST** (the Extension ID is pre-filled automatically).
-4. Click the **Posthaze** icon in your browser toolbar and make sure the status badge shows **UI ONLINE** or **HOST READY**.
+2. Turn on **Developer mode**, click **Load unpacked**, and select the `extensions/chrome/` folder (pinned to Extension ID `eiophahfcjidkfgdddgejjglglaopahi`).
+3. In Posthaze, open **Settings → Integrations** and click **REGISTER NATIVE HOST**.
+4. Click the **Posthaze** icon in your browser toolbar and confirm the badge shows **UI ONLINE** or **HOST READY**.
 
-*(Full setup details, capture filters, and CLI fallback: [`extensions/chrome/README.md`](extensions/chrome/README.md).)*
+See [`extensions/chrome/README.md`](extensions/chrome/README.md) for capture filters, `Alt+Click` bypass behavior, and the PowerShell CLI registration fallback.
 
 ---
 
-## Benchmarks
+## Measured performance
 
-Measured on Windows 11 Pro (Intel Core i5-11320H, 16 GiB RAM, NVMe SSD) using release builds. Full tables and methodology live in [`docs/benchmarks/`](docs/benchmarks/ram-and-performance-optimization.md).
+Tested on Windows 11 Pro (Intel Core i5-11320H, 16 GiB RAM, NVMe SSD) with release builds. Full tables and methodology are in [`docs/benchmarks/`](docs/benchmarks/ram-and-performance-optimization.md).
 
 | Metric | Measured Result | Source |
 |---|---|---|
-| **Real-world work-stealing speedup** (`115.46 MiB` GitHub MSI, 8 connections) | **3.17× faster** (`38.35 s` → **`12.08 s`**, `80.17 Mbps` avg; `192.51 Mbps` peak at 32 conn) | [Work-Stealing Benchmark](docs/benchmarks/ticket-04-work-stealing.md) |
-| **Sustained multi-Gbps loopback** (`1 GiB` transfer, `16 MiB` bounded writer buffer) | **`1.8–4.2 Gbps`** medians (peaks up to **`7.0–7.36 Gbps`**) | [RAM & Perf Results](docs/benchmarks/ram-and-performance-optimization.md) |
-| **SQLite WAL checkpoint overhead** (`posthaze` vs. `posthaze (db)`) | **~0–5%** (within loopback variance) | [SQLite Checkpoint Benchmark](docs/benchmarks/milestone-02-sqlite-checkpoint-overhead.md) |
+| **Work-stealing speedup** (`115.46 MiB` GitHub MSI, 8 connections) | **3.17× faster** (`38.35 s` → `12.08 s`, `80.17 Mbps` avg; `192.51 Mbps` peak at 32 conn) | [Work-Stealing Benchmark](docs/benchmarks/ticket-04-work-stealing.md) |
+| **Sustained loopback throughput** (`1 GiB` transfer, `16 MiB` writer buffer) | **`1.8–4.2 Gbps`** medians (peaks up to **`7.0 Gbps`**) | [RAM & Perf Results](docs/benchmarks/ram-and-performance-optimization.md) |
+| **SQLite WAL checkpoint overhead** | **~0–5%** (within loopback variance) | [SQLite Checkpoint Benchmark](docs/benchmarks/milestone-02-sqlite-checkpoint-overhead.md) |
 | **Memory — Cold Idle (Tray / Visible)** | **`85.76 MiB`** (Tray) / **`97.13 MiB`** (Visible) Working Set | [RAM & Perf Results](docs/benchmarks/ram-and-performance-optimization.md) |
-| **Memory & CPU — 500 Downloads in Queue (Tray)** | **`86.73 MiB`** (`+0.97 MiB` delta) & **`0.0000 s` CPU** over 10 s | [RAM & Perf Results](docs/benchmarks/ram-and-performance-optimization.md) |
+| **Memory & CPU — 500 Downloads Queued (Tray)** | **`86.73 MiB`** (`+0.97 MiB` delta) & **`0.0000 s` CPU** over 10 s | [RAM & Perf Results](docs/benchmarks/ram-and-performance-optimization.md) |
 
 ---
 
-## Technical Details & Build From Source
+## Technical details & build from source
 
 <details>
-<summary><b>Architecture, workspace crates, and CLI usage</b></summary>
+<summary><b>Workspace crates, tech stack, and build commands</b></summary>
 
 ### Workspace Structure (Rust Edition 2024)
 
 | Crate | Purpose |
 |---|---|
-| `crates/posthaze-engine` | Decoupled HTTP/HTTPS multi-connection engine, adaptive work-stealing scheduler, positional disk writer, SQLite WAL persistence, BLAKE3 hashing |
-| `crates/posthaze-ui` | Native Windows 10/11 GPUI + GPUI Kit + [`chronophoto-ui`](https://github.com/prag-matic/chronophoto-ui) desktop app, System Tray, Win32 DWM Mica themes, Ed25519 + SHA-256 auto-updater |
+| `crates/posthaze-engine` | Decoupled HTTP/HTTPS multi-connection engine, adaptive work-stealing scheduler, positional disk writer, SQLite WAL persistence, checksum hashing |
+| `crates/posthaze-ui` | Native Windows 10/11 & Linux GPUI + GPUI Kit + [`chronophoto-ui`](https://github.com/prag-matic/chronophoto-ui) desktop app, System Tray, Win32 DWM Mica themes, Ed25519 + SHA-256 auto-updater |
 | `crates/posthaze-cli` | Headless CLI (`download`, `list`, `resume`, `cancel`, `delete`, `bench`) and Chromium Native Messaging Host |
 | `crates/posthaze-keytool` | Internal release tool (`publish = false`) for Ed25519 signing and signature verification |
 
 ### Stack Overview
 - **Engine & Async:** Tokio (bounded worker & blocking pools), `reqwest` (`rustls-tls`), `bytes` recycled chunk pool
 - **Storage:** SQLite via `sqlx` (WAL mode, `synchronous = NORMAL`, automatic idle memory shrink)
-- **Desktop UI:** GPUI + `gpui-kit`, `tray-icon`, Win32 DWM (`windows-sys`)
+- **Desktop UI:** GPUI + `gpui-kit` + `chronophoto-ui`, `tray-icon`, Win32 DWM (`windows-sys`)
 - **Security & Integrity:** `ed25519-dalek` + `sha2` (auto-updater verification), `blake3` (file integrity), per-user Inno Setup 6.7+ installer
 
 ### Build & Run From Source

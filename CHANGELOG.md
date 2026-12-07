@@ -3,6 +3,19 @@
 All notable changes to Posthaze Download Manager are documented in this file.
 When a `vX.Y.Z` tag is pushed, `.github/workflows/release.yml` automatically uses the matching `## [X.Y.Z]` section below as the GitHub Release notes (falling back to GitHub's auto-generated notes if no section is present).
 
+## [0.3.2] - 2026-12-07
+
+### What's New
+- **Download Workflows & IDM-Style Progress Window:**
+  - Added configurable **Download Workflows** (**Pre-Flight**, **Auto-Start**, and **IDM-Style Progress Window**) in **Settings → Workflows** with SQLite persistence and unified URL routing.
+  - Added `DownloadProgressWindow` with live throughput oscilloscope, per-segment connection telemetry, per-download KiB/s speed limiter, completion actions (*Open file*, *Open folder*, *Close window*), and single-pass checksum verification.
+- **Linux x64 Cross-Platform Readiness:**
+  - Added Linux x64 support and release packaging (`.deb`, `AppImage`, and portable `.tar.gz`).
+- **Collapsible Plate Tabs & UI Polish (`posthaze-ui` & `extensions/chrome`):**
+  - Adopted `TabsVariant::Plate` and collapsible tab panels from `chronophoto-ui` in the Inspector and Progress Window, and refined Settings, queue table, and browser extension popup layouts.
+- **Documentation & GitHub Banner:**
+  - Rewrote `README.md` with user-focused copy, updated `docs/PRODUCT.md`, and refreshed `assets/git_banner_mica_dark.png`.
+
 ## [0.3.1] - 2026-12-06
 
 ### What's New

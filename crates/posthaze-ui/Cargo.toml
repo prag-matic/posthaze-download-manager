@@ -7,7 +7,7 @@ license.workspace = true
 [dependencies]
 base64 = "0.22"
 bytes.workspace = true
-chronophoto-ui = { git = "https://github.com/prag-matic/chronophoto-ui.git", tag = "v0.2.0", default-features = false, features = ["components-core"] }
+chronophoto-ui = { git = "https://github.com/prag-matic/chronophoto-ui.git", rev = "d6fff17", default-features = false, features = ["components-core"] }
 ed25519-dalek = "2"
 futures-util.workspace = true
 gpui-kit = "0.10.0"
@@ -22,7 +22,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-chronophoto-ui = { git = "https://github.com/prag-matic/chronophoto-ui.git", tag = "v0.2.0", features = ["mica"] }
+chronophoto-ui = { git = "https://github.com/prag-matic/chronophoto-ui.git", rev = "d6fff17", features = ["mica"] }
 raw-window-handle = "0.6"
 tray-icon = "0.21"
 windows = { version = "0.62", features = [

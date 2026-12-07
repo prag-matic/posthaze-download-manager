@@ -73,7 +73,7 @@ impl SettingsWindow {
         let fallback_theme = settings.ui_theme.clone();
         let fallback_accent: Option<String> = None;
 
-        let options = WindowOptions {
+        let mut options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_background: active_palette.backdrop.to_window_background(),
             focus: true,
@@ -86,6 +86,9 @@ impl SettingsWindow {
             )),
             ..TitleBar::window_options()
         };
+        if let Some(tb) = options.titlebar.as_mut() {
+            tb.title = Some("Posthaze Settings".into());
+        }
 
         let mut settings_entity: Option<Entity<SettingsWindow>> = None;
         let Ok((handle, _)) = gpui_kit::open_window(options, cx, |window, cx| {
@@ -242,7 +245,12 @@ impl SettingsWindow {
 
     /// Switches the active section tab cleanly when re-focusing an already open `SettingsWindow`.
     pub(crate) fn select_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
-        self.state.active_tab = tab;
+        if self.state.active_tab != tab {
+            self.state.active_tab = tab;
+            self.state
+                .scroll_handle
+                .set_offset(point(px(0.0), px(0.0)));
+        }
         cx.notify();
     }
 

@@ -1,6 +1,7 @@
 //! Comprehensive multi-tab Settings modal (`General`, `Downloads`, `Network`, `Automation`, `Interface`, `Reset`).
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use chronophoto_ui::components::actions::{
     GridBoxedButton, GridCellButton, SegmentItem, SegmentedControl, SegmentedSelectionMode,
@@ -10,9 +11,9 @@ use chronophoto_ui::components::forms::{
 };
 use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack};
 use chronophoto_ui::components::layout::{
-    GridKvRow, GridSectionHeader, PaneBay, PaneBayTone, PanePlate, PanePlateTone,
+    GridSectionHeader, PaneBay, PaneBayTone, PanePlate, PanePlateTone,
 };
-use chronophoto_ui::components::navigation::{GridNavRow, ScrollArea};
+use chronophoto_ui::components::navigation::{GridNavRow, ScrollArea, ScrollbarMode};
 use chronophoto_ui::components::overlays::GridModalFooter;
 use chronophoto_ui::components::shared::{
     BadgeTone, CellBorder, ControlSized as _, GridTone, NavRowTone,
@@ -326,6 +327,7 @@ pub(crate) struct SettingsModalState {
     pub system_feedback: Option<Result<String, String>>,
     pub draft: SettingsDraft,
     pub error: Option<String>,
+    pub scroll_handle: ScrollHandle,
 }
 
 impl SettingsModalState {
@@ -415,10 +417,10 @@ impl SettingsModalState {
             st
         });
         let cat_extensions_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Add type (Enter or ,)...")
+            InputState::new(window, cx).placeholder("Add extension (Enter)...")
         });
         let cat_patterns_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Add host/URL (Enter or ,)...")
+            InputState::new(window, cx).placeholder("Add host or URL (Enter)...")
         });
         let cat_dir_input = cx.new(|cx| {
             let mut st = InputState::new(window, cx).placeholder("Default subfolder under save directory");
@@ -474,6 +476,7 @@ impl SettingsModalState {
             system_feedback: None,
             draft,
             error: None,
+            scroll_handle: ScrollHandle::new(),
         }
     }
 
@@ -621,7 +624,12 @@ impl SettingsModalState {
 
     pub fn handle_action(&mut self, action: SettingsAction, window: &mut Window, cx: &mut App) {
         match action {
-            SettingsAction::SelectTab(tab) => self.active_tab = tab,
+            SettingsAction::SelectTab(tab) => {
+                if self.active_tab != tab {
+                    self.active_tab = tab;
+                    self.scroll_handle.set_offset(point(px(0.0), px(0.0)));
+                }
+            }
             SettingsAction::SetProxyMode(mode) => {
                 self.draft.proxy_mode = mode;
                 self.proxy_mode_select.update(cx, |st, cx| {
@@ -1114,22 +1122,41 @@ where
                                 .flex_shrink_0()
                                 .px_4()
                                 .py_3()
-                                .flex()
-                                .flex_col()
-                                .gap_0p5()
-                                .child(
-                                    div()
-                                        .text_size(TYPE_HEADING)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(chrome_text)
-                                        .child(state.active_tab.label()),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(TYPE_BODY)
-                                        .text_color(chrome_muted)
-                                        .child(state.active_tab.subtitle()),
-                                ),
+                                .child({
+                                    let tab_idx = state.active_tab as usize;
+                                    let header = div()
+                                        .id(("settings-tab-header", tab_idx))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .text_size(TYPE_HEADING)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(chrome_text)
+                                                .child(state.active_tab.label()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(TYPE_BODY)
+                                                .text_color(chrome_muted)
+                                                .child(state.active_tab.subtitle()),
+                                        );
+                                    if cx.reduce_motion() {
+                                        header.into_any_element()
+                                    } else {
+                                        header
+                                            .with_animation(
+                                                ("settings-tab-header-enter", tab_idx),
+                                                Animation::new(Duration::from_millis(140)),
+                                                |el, delta| {
+                                                    let ease = 1.0 - (1.0 - delta).powi(3);
+                                                    el.opacity(0.7 + 0.3 * ease)
+                                                },
+                                            )
+                                            .into_any_element()
+                                    }
+                                }),
                         )
                         .child(
                             div()
@@ -1139,8 +1166,38 @@ where
                                 .overflow_hidden()
                                 .child(
                                     ScrollArea::new("settings-scroll-pane")
+                                        .mode(ScrollbarMode::Always)
+                                        .handle(&state.scroll_handle)
                                         .size_full()
-                                        .child(div().w_full().pr(px(16.0)).child(body)),
+                                        .child({
+                                            let tab_idx = state.active_tab as usize;
+                                            let has_scrollbar =
+                                                state.scroll_handle.max_offset().y > px(0.5);
+                                            let tab_body = div()
+                                                .id(("settings-tab-body", tab_idx))
+                                                .w_full()
+                                                .pr(if has_scrollbar {
+                                                    px(16.0)
+                                                } else {
+                                                    px(0.0)
+                                                })
+                                                .child(body);
+                                            if cx.reduce_motion() {
+                                                tab_body.into_any_element()
+                                            } else {
+                                                tab_body
+                                                    .with_animation(
+                                                        ("settings-tab-body-enter", tab_idx),
+                                                        Animation::new(Duration::from_millis(160)),
+                                                        |el, delta| {
+                                                            let ease = 1.0 - (1.0 - delta).powi(3);
+                                                            el.opacity(0.7 + 0.3 * ease)
+                                                                .pt(px((1.0 - ease) * 5.0))
+                                                        },
+                                                    )
+                                                    .into_any_element()
+                                            }
+                                        }),
                                 ),
                         ),
                 ),
@@ -1246,13 +1303,15 @@ fn setting_text(title: &'static str, description: &'static str, cx: &App) -> imp
                 .text_color(palette.chrome_text.hsla())
                 .child(title),
         )
-        .child(
-            div()
-                .text_size(TYPE_BODY)
-                .line_height(px(16.0))
-                .text_color(palette.chrome_muted.hsla())
-                .child(description),
-        )
+        .when(!description.is_empty(), |el| {
+            el.child(
+                div()
+                    .text_size(TYPE_BODY)
+                    .line_height(px(16.0))
+                    .text_color(palette.chrome_muted.hsla())
+                    .child(description),
+            )
+        })
 }
 
 fn setting_row(
@@ -1355,32 +1414,6 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn toggle_row_disabled<F>(
-    id: &'static str,
-    title: &'static str,
-    description: &'static str,
-    checked: bool,
-    disabled: bool,
-    action: SettingsAction,
-    cx: &App,
-    on_action: F,
-) -> AnyElement
-where
-    F: Fn(SettingsAction, &mut Window, &mut App) + 'static,
-{
-    toggle_row_dyn(
-        id,
-        title.to_string(),
-        description.to_string(),
-        checked,
-        disabled,
-        action,
-        cx,
-        on_action,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
 fn toggle_row_dyn<F>(
     id: &'static str,
     title: String,
@@ -1424,13 +1457,15 @@ where
                         .text_color(chrome_text)
                         .child(title.clone()),
                 )
-                .child(
-                    div()
-                        .text_size(TYPE_BODY)
-                        .line_height(px(16.0))
-                        .text_color(chrome_muted)
-                        .child(description),
-                ),
+                .when(!description.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .text_size(TYPE_BODY)
+                            .line_height(px(16.0))
+                            .text_color(chrome_muted)
+                            .child(description),
+                    )
+                }),
         )
         .child(
             Switch::new(SharedString::from(format!("{id}-switch")))
@@ -1483,7 +1518,7 @@ where
                 toggle_row(
                     "settings-close-to-tray",
                     "Keep Running in System Tray",
-                    "Keep active downloads and browser capture running when you close the window. Use Ctrl+Q or Tray → Quit to exit.",
+                    "Use Ctrl+Q or Tray → Quit to exit.",
                     state.draft.ui_close_to_tray,
                     SettingsAction::ToggleCloseToTray,
                     cx,
@@ -1496,11 +1531,7 @@ where
                     } else {
                         "Launch at Login"
                     },
-                    if cfg!(windows) {
-                        "Start Posthaze minimized in the System Tray when you sign in to Windows."
-                    } else {
-                        "Start Posthaze minimized in the System Tray when you log in."
-                    },
+                    "Starts minimized in the System Tray.",
                     state.draft.launch_on_startup,
                     SettingsAction::ToggleLaunchOnStartup,
                     cx,
@@ -1515,7 +1546,7 @@ where
                 toggle_row(
                     "notify-added",
                     "Download Added",
-                    "Show a notification when a download is added to the queue.",
+                    "",
                     state.draft.notify_on_added,
                     SettingsAction::ToggleNotifyAdded,
                     cx,
@@ -1524,7 +1555,7 @@ where
                 toggle_row(
                     "notify-started",
                     "Download Started",
-                    "Show a notification when a download begins transferring.",
+                    "",
                     state.draft.notify_on_started,
                     SettingsAction::ToggleNotifyStarted,
                     cx,
@@ -1533,7 +1564,7 @@ where
                 toggle_row(
                     "notify-completed",
                     "Download Completed",
-                    "Show a notification when a file finishes.",
+                    "",
                     state.draft.notify_on_completed,
                     SettingsAction::ToggleNotifyCompleted,
                     cx,
@@ -1542,7 +1573,7 @@ where
                 toggle_row(
                     "notify-failed",
                     "Download Failed",
-                    "Show a notification if a download stops with an error.",
+                    "",
                     state.draft.notify_on_failed,
                     SettingsAction::ToggleNotifyFailed,
                     cx,
@@ -1551,7 +1582,7 @@ where
                 toggle_row(
                     "notify-inactive",
                     "Only When Posthaze Is in Background",
-                    "Hide notifications while the Posthaze window is active.",
+                    "",
                     state.draft.notify_only_inactive,
                     SettingsAction::ToggleNotifyOnlyInactive,
                     cx,
@@ -1563,6 +1594,251 @@ where
         .into_any_element()
 }
 
+fn render_workflows_section<F>(
+    state: &SettingsModalState,
+    cx: &App,
+    on_action: F,
+) -> AnyElement
+where
+    F: Fn(SettingsAction, &mut Window, &mut App) + Clone + 'static,
+{
+    let palette = cx.chrono().palette;
+    let accent = palette.accent.hsla();
+    let chrome_text = palette.chrome_text.hsla();
+    let chrome_muted = palette.chrome_muted.hsla();
+    let chrome_elevated = palette.chrome_elevated.hsla();
+    let surface_selected = palette.surface_selected.hsla();
+    let surface_hover = palette.surface_hover.hsla();
+    let divider_border = if palette.backdrop != ThemeBackdrop::Opaque {
+        palette.chrome_border.hsla()
+    } else {
+        palette.surface_border.hsla()
+    };
+
+    let default_wf = state.draft.default_workflow;
+    let show_auto_start = default_wf == DownloadWorkflow::AutoStart
+        || state.draft.browser_capture_workflow == Some(DownloadWorkflow::AutoStart)
+        || state.draft.manual_add_workflow == Some(DownloadWorkflow::AutoStart);
+    let show_progress_window = default_wf == DownloadWorkflow::ProgressWindow
+        || state.draft.browser_capture_workflow == Some(DownloadWorkflow::ProgressWindow)
+        || state.draft.manual_add_workflow == Some(DownloadWorkflow::ProgressWindow);
+
+    let cards_meta: [(DownloadWorkflow, &'static str, &'static str, IconName); 3] = [
+        (
+            DownloadWorkflow::Preflight,
+            "Pre-Flight",
+            "Review save folder, filename, and worker count in a dialog before starting.",
+            IconName::Settings,
+        ),
+        (
+            DownloadWorkflow::AutoStart,
+            "Auto-Start",
+            "Skip prompts and immediately queue or start in your default folder.",
+            IconName::Play,
+        ),
+        (
+            DownloadWorkflow::ProgressWindow,
+            "Progress Window",
+            "Start immediately and open a live speed graph & segment window.",
+            IconName::ArrowUpRight,
+        ),
+    ];
+
+    let mut cards_grid = div().w_full().grid().grid_cols(3).gap_2p5();
+    for (wf, title, desc, icon) in cards_meta {
+        let is_selected = default_wf == wf;
+        let act = on_action.clone();
+        cards_grid = cards_grid.child(
+            div()
+                .id(SharedString::from(format!("wf-card-{title}")))
+                .relative()
+                .border_1()
+                .border_color(if is_selected {
+                    accent
+                } else {
+                    divider_border.opacity(0.75)
+                })
+                .bg(if is_selected {
+                    surface_selected
+                } else {
+                    chrome_elevated.opacity(0.4)
+                })
+                .p_3()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .cursor_pointer()
+                .when(!is_selected, |el| {
+                    el.hover(move |s| s.bg(surface_hover).border_color(divider_border))
+                })
+                .on_click(move |_, window, cx| {
+                    act(SettingsAction::SetDefaultWorkflow(wf), window, cx);
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    Icon::new(icon)
+                                        .size(px(13.0))
+                                        .text_color(if is_selected { accent } else { chrome_muted }),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(TYPE_BODY)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(chrome_text)
+                                        .child(title),
+                                ),
+                        )
+                        .when(is_selected, |el| {
+                            el.child(Icon::new(IconName::Check).size(px(12.0)).text_color(accent))
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(TYPE_MICRO)
+                        .line_height(px(15.0))
+                        .text_color(chrome_muted)
+                        .child(desc),
+                ),
+        );
+    }
+
+    let cards_block = div()
+        .w_full()
+        .px_4()
+        .py_3()
+        .flex()
+        .flex_col()
+        .gap_2p5()
+        .child(
+            div()
+                .text_size(TYPE_BODY)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(chrome_text)
+                .child("Default Download Workflow"),
+        )
+        .child(cards_grid)
+        .into_any_element();
+
+    let mut rows: Vec<AnyElement> = vec![cards_block];
+
+    if show_auto_start {
+        rows.push(toggle_row(
+            "wf-auto-start-paused",
+            "Add in Paused State",
+            "",
+            state.draft.auto_workflow_start_paused,
+            SettingsAction::ToggleAutoWorkflowStartPaused,
+            cx,
+            on_action.clone(),
+        ));
+        rows.push(toggle_row(
+            "wf-auto-focus-window",
+            "Bring Main Window to Front",
+            "",
+            state.draft.auto_workflow_focus_main_window,
+            SettingsAction::ToggleAutoWorkflowFocusMainWindow,
+            cx,
+            on_action.clone(),
+        ));
+        rows.push(toggle_row(
+            "wf-auto-select-row",
+            "Select New Download",
+            "",
+            state.draft.auto_workflow_select_row,
+            SettingsAction::ToggleAutoWorkflowSelectRow,
+            cx,
+            on_action.clone(),
+        ));
+        rows.push(toggle_row(
+            "wf-auto-open-inspector",
+            "Open Bottom Inspector",
+            "",
+            state.draft.auto_workflow_open_inspector,
+            SettingsAction::ToggleAutoWorkflowOpenInspector,
+            cx,
+            on_action.clone(),
+        ));
+    }
+
+    if show_progress_window {
+        rows.push(toggle_row(
+            "wf-pw-close-on-complete",
+            "Close Progress Window When Done",
+            "",
+            state.draft.progress_window_close_on_complete,
+            SettingsAction::ToggleProgressWindowCloseOnComplete,
+            cx,
+            on_action.clone(),
+        ));
+    }
+
+    rows.push(setting_row(
+        "Browser Extension Downloads",
+        "",
+        {
+            let act = on_action.clone();
+            SegmentedControl::new("settings-browser-workflow")
+                .sm()
+                .accessibility_label("Browser Extension Downloads")
+                .items([
+                    SegmentItem::new("bwf-default", "Follow Default"),
+                    SegmentItem::new("bwf-preflight", "Pre-Flight"),
+                    SegmentItem::new("bwf-auto", "Auto-Start"),
+                    SegmentItem::new("bwf-progress", "Progress Window"),
+                ])
+                .selected_index(preset_to_index(
+                    &WORKFLOW_OVERRIDES,
+                    &state.draft.browser_capture_workflow,
+                ))
+                .on_select(move |idx, window, cx| {
+                    if let Some(ov) = preset_from_index(&WORKFLOW_OVERRIDES, idx) {
+                        act(SettingsAction::SetBrowserCaptureWorkflow(ov), window, cx);
+                    }
+                })
+        },
+        cx,
+    ));
+
+    rows.push(setting_row(
+        "Manual & Pasted URLs",
+        "",
+        {
+            let act = on_action;
+            SegmentedControl::new("settings-manual-workflow")
+                .sm()
+                .accessibility_label("Manual & Pasted URLs")
+                .items([
+                    SegmentItem::new("mwf-default", "Follow Default"),
+                    SegmentItem::new("mwf-preflight", "Pre-Flight"),
+                    SegmentItem::new("mwf-auto", "Auto-Start"),
+                    SegmentItem::new("mwf-progress", "Progress Window"),
+                ])
+                .selected_index(preset_to_index(
+                    &WORKFLOW_OVERRIDES,
+                    &state.draft.manual_add_workflow,
+                ))
+                .on_select(move |idx, window, cx| {
+                    if let Some(ov) = preset_from_index(&WORKFLOW_OVERRIDES, idx) {
+                        act(SettingsAction::SetManualAddWorkflow(ov), window, cx);
+                    }
+                })
+        },
+        cx,
+    ));
+
+    settings_section("Workflows", rows, cx)
+}
+
 fn render_downloads_tab<F>(state: &SettingsModalState, cx: &App, on_action: F) -> AnyElement
 where
     F: Fn(SettingsAction, &mut Window, &mut App) + Clone + 'static,
@@ -1570,7 +1846,6 @@ where
     let browse_action = on_action.clone();
     let cat_browse_action = on_action.clone();
     let cat_clear_action = on_action.clone();
-    let picker_toggle_action = on_action.clone();
     let new_cat_action = on_action.clone();
     let del_cat_action = on_action.clone();
     let reset_cat_action = on_action.clone();
@@ -1601,8 +1876,8 @@ where
         .collect();
 
     let test_query = state.cat_rule_test_input.read(cx).value().trim().to_string();
-    let test_preview = if test_query.is_empty() {
-        "Type a filename or URL to preview routing".to_string()
+    let (matched_cat_id, test_preview) = if test_query.is_empty() {
+        (None, "Type a filename or URL to preview routing".to_string())
     } else {
         let is_url = test_query.contains("://");
         let fname = if is_url {
@@ -1621,23 +1896,13 @@ where
             state.draft.category_url_rule_precedence,
         ) {
             let dest = effective_category_dir(matched, &base_dir);
-            format!("{} -> {}", matched.name, dest.display())
+            (
+                Some(matched.id.clone()),
+                format!("{} -> {}", matched.name, dest.display()),
+            )
         } else {
-            "No category matched".to_string()
+            (None, "No category matched".to_string())
         }
-    };
-
-    let total_cat_count = live_cats.len();
-    let selected_rule_count = selected_cat.extensions.len() + selected_cat.url_patterns.len();
-    let selector_summary = if is_general {
-        format!("Catch-all · {total_cat_count} total")
-    } else if !active_conflicts.is_empty() {
-        format!(
-            "! {} conflict(s) · {total_cat_count} total",
-            active_conflicts.len()
-        )
-    } else {
-        format!("{selected_rule_count} rules · {total_cat_count} total")
     };
 
     let committed_cat = state
@@ -1651,7 +1916,6 @@ where
     let has_pat_draft = !state.cat_patterns_input.read(cx).value().trim().is_empty();
 
     let palette = cx.chrono().palette;
-    let chrome_bg = palette.chrome_bg.hsla();
     let chrome_elevated = palette.chrome_elevated.hsla();
     let chrome_border = palette.chrome_border.hsla();
     let chrome_text = palette.chrome_text.hsla();
@@ -1659,19 +1923,41 @@ where
     let surface_hover = palette.surface_hover.hsla();
     let input_bg = palette.input_bg.hsla();
     let accent = palette.accent.hsla();
+    let success = palette.success.hsla();
     let danger = palette.danger.hsla();
+    let surface_selected = palette.surface_selected.hsla();
     let mono = Theme::global(cx).mono_font_family.clone();
 
     let cat_disabled = !state.draft.auto_categorize_folders;
 
     let compact_cat_field = |label: &'static str, input: &Entity<InputState>| {
-        GridKvRow::new(
-            label,
-            GridInputBox::new(input).framed(false).disabled(cat_disabled),
-        )
-        .label_width(96.0)
-        .tone(GridTone::Chrome)
-        .value_bg(input_bg)
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .w(px(96.0))
+                    .flex_shrink_0()
+                    .text_size(TYPE_MICRO)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(chrome_muted)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(30.0))
+                    .px_2p5()
+                    .bg(input_bg)
+                    .border_1()
+                    .border_color(chrome_border)
+                    .flex()
+                    .items_center()
+                    .child(GridInputBox::new(input).framed(false).disabled(cat_disabled)),
+            )
     };
 
     let compact_chip_field = {
@@ -1687,21 +1973,14 @@ where
             let add_act = on_action_chip.clone();
             div()
                 .w_full()
-                .border_1()
-                .border_color(chrome_border)
                 .flex()
-                .items_stretch()
+                .items_start()
+                .gap_3()
                 .child(
                     div()
                         .w(px(96.0))
                         .flex_shrink_0()
-                        .bg(chrome_elevated)
-                        .border_r_1()
-                        .border_color(chrome_border)
-                        .px_2p5()
-                        .py_2()
-                        .flex()
-                        .items_start()
+                        .pt_1p5()
                         .text_size(TYPE_MICRO)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(chrome_muted)
@@ -1712,6 +1991,8 @@ where
                         .flex_1()
                         .min_w_0()
                         .bg(input_bg)
+                        .border_1()
+                        .border_color(chrome_border)
                         .px_2p5()
                         .py_1p5()
                         .flex()
@@ -1767,7 +2048,8 @@ where
                         }))
                         .child(
                             div()
-                                .min_w(px(136.0))
+                                .flex_1()
+                                .min_w(px(180.0))
                                 .h(px(22.0))
                                 .flex()
                                 .items_center()
@@ -1815,134 +2097,7 @@ where
         .flex()
         .flex_col()
         .gap(px(8.0))
-        .child(settings_section(
-            "Workflows",
-            vec![
-                setting_row(
-                    "Default Download Workflow",
-                    "Choose how new URLs are handled by default when added to Posthaze.",
-                    {
-                        let act = on_action.clone();
-                        SegmentedControl::new("settings-default-workflow")
-                            .sm()
-                            .accessibility_label("Default Download Workflow")
-                            .items([
-                                SegmentItem::new("wf-preflight", "Pre-Flight"),
-                                SegmentItem::new("wf-auto", "Auto-Start"),
-                                SegmentItem::new("wf-progress", "Progress Window"),
-                            ])
-                            .selected_index(preset_to_index(
-                                &DOWNLOAD_WORKFLOWS,
-                                &state.draft.default_workflow,
-                            ))
-                            .on_select(move |idx, window, cx| {
-                                if let Some(wf) = preset_from_index(&DOWNLOAD_WORKFLOWS, idx) {
-                                    act(SettingsAction::SetDefaultWorkflow(wf), window, cx);
-                                }
-                            })
-                    },
-                    cx,
-                ),
-                setting_row(
-                    "Browser Capture Workflow",
-                    "Optional workflow override for downloads intercepted from a browser extension.",
-                    {
-                        let act = on_action.clone();
-                        SegmentedControl::new("settings-browser-workflow")
-                            .sm()
-                            .accessibility_label("Browser Capture Workflow")
-                            .items([
-                                SegmentItem::new("bwf-default", "Follow Default"),
-                                SegmentItem::new("bwf-preflight", "Pre-Flight"),
-                                SegmentItem::new("bwf-auto", "Auto-Start"),
-                                SegmentItem::new("bwf-progress", "Progress Window"),
-                            ])
-                            .selected_index(preset_to_index(
-                                &WORKFLOW_OVERRIDES,
-                                &state.draft.browser_capture_workflow,
-                            ))
-                            .on_select(move |idx, window, cx| {
-                                if let Some(ov) = preset_from_index(&WORKFLOW_OVERRIDES, idx) {
-                                    act(SettingsAction::SetBrowserCaptureWorkflow(ov), window, cx);
-                                }
-                            })
-                    },
-                    cx,
-                ),
-                setting_row(
-                    "Manual Add Workflow",
-                    "Optional workflow override for URLs entered via Add URL, toolbar, or paste.",
-                    {
-                        let act = on_action.clone();
-                        SegmentedControl::new("settings-manual-workflow")
-                            .sm()
-                            .accessibility_label("Manual Add Workflow")
-                            .items([
-                                SegmentItem::new("mwf-default", "Follow Default"),
-                                SegmentItem::new("mwf-preflight", "Pre-Flight"),
-                                SegmentItem::new("mwf-auto", "Auto-Start"),
-                                SegmentItem::new("mwf-progress", "Progress Window"),
-                            ])
-                            .selected_index(preset_to_index(
-                                &WORKFLOW_OVERRIDES,
-                                &state.draft.manual_add_workflow,
-                            ))
-                            .on_select(move |idx, window, cx| {
-                                if let Some(ov) = preset_from_index(&WORKFLOW_OVERRIDES, idx) {
-                                    act(SettingsAction::SetManualAddWorkflow(ov), window, cx);
-                                }
-                            })
-                    },
-                    cx,
-                ),
-                toggle_row(
-                    "wf-auto-start-paused",
-                    "Auto-Start: Enqueue Paused",
-                    "Add Auto-Start downloads in Paused state instead of starting immediately.",
-                    state.draft.auto_workflow_start_paused,
-                    SettingsAction::ToggleAutoWorkflowStartPaused,
-                    cx,
-                    on_action.clone(),
-                ),
-                toggle_row(
-                    "wf-auto-focus-window",
-                    "Auto-Start: Focus Main Window",
-                    "Restore and bring the main window forward when an Auto-Start download is added.",
-                    state.draft.auto_workflow_focus_main_window,
-                    SettingsAction::ToggleAutoWorkflowFocusMainWindow,
-                    cx,
-                    on_action.clone(),
-                ),
-                toggle_row(
-                    "wf-auto-select-row",
-                    "Auto-Start: Select Added Row",
-                    "Automatically select the newly added download row in the queue table.",
-                    state.draft.auto_workflow_select_row,
-                    SettingsAction::ToggleAutoWorkflowSelectRow,
-                    cx,
-                    on_action.clone(),
-                ),
-                toggle_row(
-                    "wf-auto-open-inspector",
-                    "Auto-Start: Expand Inspector",
-                    "Expand the bottom byte-map inspector when an Auto-Start download is added.",
-                    state.draft.auto_workflow_open_inspector,
-                    SettingsAction::ToggleAutoWorkflowOpenInspector,
-                    cx,
-                    on_action.clone(),
-                ),
-                toggle_row(
-                    "wf-pw-close-on-complete",
-                    "Progress Window: Close on Complete",
-                    "Default 'Close window when done' to checked in newly opened Download Progress Windows.",
-                    state.draft.progress_window_close_on_complete,
-                    SettingsAction::ToggleProgressWindowCloseOnComplete,
-                    cx,
-                    on_action.clone(),
-                ),
-            ],
-            cx,
-        ))
+        .child(render_workflows_section(state, cx, on_action.clone()))
         .child(settings_section(
             "Storage & Pre-Flight",
             vec![
@@ -2006,7 +2161,7 @@ where
                 toggle_row(
                     "ui-add-paused",
                     "Show \"Add Paused\" in Pre-Flight",
-                    "Show an Add Paused button alongside Download Now in the Pre-Flight dialog.",
+                    "",
                     state.draft.ui_show_add_paused,
                     SettingsAction::ToggleShowAddPaused,
                     cx,
@@ -2017,248 +2172,286 @@ where
         ))
         .child(settings_section(
             "Categories, File Types & Folders",
-            vec![
-                toggle_row(
+            {
+                let mut cat_rows = vec![toggle_row(
                     "settings-auto-categorize",
                     "Categorize Downloads",
-                    "Automatically sort new downloads into category folders based on file type or URL rules.",
+                    "",
                     state.draft.auto_categorize_folders,
                     SettingsAction::ToggleAutoCategorize,
                     cx,
                     on_action.clone(),
-                ),
-                toggle_row_disabled(
-                    "settings-url-rule-precedence",
-                    "Prioritize Host & URL Rules Over File Types",
-                    "Match domain and URL patterns before file extensions when choosing a category.",
-                    state.draft.category_url_rule_precedence,
-                    cat_disabled,
-                    SettingsAction::ToggleCategoryUrlPrecedence,
-                    cx,
-                    on_action.clone(),
-                ),
-                stacked_row(
-                    div()
-                        .w_full()
-                        .bg(chrome_bg)
-                        .border_1()
-                        .border_color(chrome_border)
-                        .when(cat_disabled, |el| el.opacity(0.48))
+                )];
+                if state.draft.auto_categorize_folders {
+                    cat_rows.push(toggle_row(
+                        "settings-url-rule-precedence",
+                        "Prioritize Host & URL Rules Over File Types",
+                        "",
+                        state.draft.category_url_rule_precedence,
+                        SettingsAction::ToggleCategoryUrlPrecedence,
+                        cx,
+                        on_action.clone(),
+                    ));
+
+                    let pill_strip = div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
-                        .flex_col()
-                        .overflow_hidden()
-                        // Top Category Selector Bar: Select picker + crisp right actions
-                        .child(
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1p5()
+                        .children(live_cats.iter().map(|cat| {
+                            let is_selected = cat.id == selected_cat.id;
+                            let is_matched = matched_cat_id.as_deref() == Some(cat.id.as_str());
+                            let has_conflict =
+                                cat.extensions.iter().any(|e| conflicts.contains_key(e));
+                            let rule_count = cat.extensions.len() + cat.url_patterns.len();
+                            let count_label = if cat.id == GENERAL_CATEGORY_ID {
+                                "fallback".to_string()
+                            } else {
+                                rule_count.to_string()
+                            };
+                            let cat_id = cat.id.clone();
+                            let cat_act = on_action.clone();
+
                             div()
-                                .min_h(px(36.0))
-                                .w_full()
-                                .bg(chrome_elevated)
-                                .border_b_1()
-                                .border_color(chrome_border)
-                                .px_2()
-                                .py_1()
+                                .id(SharedString::from(format!("settings-cat-pill-{}", cat.id)))
+                                .h(px(26.0))
+                                .px_2p5()
+                                .bg(if is_selected {
+                                    surface_selected
+                                } else {
+                                    chrome_elevated.opacity(0.6)
+                                })
+                                .border_1()
+                                .border_color(if is_selected {
+                                    accent
+                                } else if is_matched {
+                                    success
+                                } else if has_conflict {
+                                    accent.opacity(0.65)
+                                } else {
+                                    chrome_border.opacity(0.65)
+                                })
+                                .cursor_pointer()
+                                .when(!is_selected, |el| {
+                                    el.hover(move |s| s.bg(surface_hover))
+                                })
+                                .on_click(move |_, window, cx| {
+                                    cat_act(
+                                        SettingsAction::SelectCategory(cat_id.clone()),
+                                        window,
+                                        cx,
+                                    );
+                                })
                                 .flex()
                                 .items_center()
-                                .gap_2()
+                                .gap_1p5()
+                                .when(is_matched || has_conflict, |el| {
+                                    el.child(
+                                        div()
+                                            .size(px(5.0))
+                                            .bg(if is_matched { success } else { accent }),
+                                    )
+                                })
                                 .child(
                                     div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child({
-                                            let cat_select_act = picker_toggle_action.clone();
-                                            Select::new(&state.category_select)
-                                                .id("settings-cat-select")
-                                                .md()
-                                                .w_full()
-                                                .disabled(cat_disabled)
-                                                .accessibility_label("Download Category")
-                                                .options(state.categories.iter().map(|cat| {
-                                                    let mut opt = SelectOption::new(
-                                                        cat.id.clone(),
-                                                        cat.name.clone(),
-                                                    );
-                                                    if let Some(ref dir) = cat.output_dir {
-                                                        opt = opt.description(
-                                                            dir.to_string_lossy().to_string(),
-                                                        );
-                                                    } else if cat.id == GENERAL_CATEGORY_ID {
-                                                        opt = opt.description(
-                                                            "Built-in fallback category",
-                                                        );
-                                                    }
-                                                    opt
-                                                }))
-                                                .on_change(move |selected, window, cx| {
-                                                    if let Some(id) = selected {
-                                                        cat_select_act(
-                                                            SettingsAction::SelectCategory(id),
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }
-                                                })
-                                        }),
+                                        .text_size(TYPE_MICRO)
+                                        .font_weight(if is_selected {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::MEDIUM
+                                        })
+                                        .text_color(if is_selected {
+                                            chrome_text
+                                        } else {
+                                            chrome_muted
+                                        })
+                                        .child(cat.name.clone()),
                                 )
                                 .child(
                                     div()
-                                        .flex_shrink_0()
                                         .font_family(mono.clone())
                                         .text_size(px(10.0))
-                                        .text_color(if active_conflicts.is_empty() {
-                                            chrome_muted
-                                        } else {
-                                            accent
-                                        })
-                                        .child(selector_summary),
+                                        .text_color(chrome_muted.opacity(0.8))
+                                        .child(count_label),
                                 )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .h_full()
-                                        .flex()
-                                        .items_center()
-                                        .child(
-                                            GridCellButton::new("settings-cat-new")
-                                                .icon(IconName::Plus)
-                                                .label("New")
-                                                .tooltip("Create a new custom category")
-                                                .tone(GridTone::Chrome)
+                        }));
+
+                    cat_rows.push(
+                        div()
+                            .w_full()
+                            .px_4()
+                            .py_2p5()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(pill_strip)
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .border_1()
+                                    .border_color(chrome_border)
+                                    .child(
+                                        GridCellButton::new("settings-cat-new")
+                                            .icon(IconName::Plus)
+                                            .label("New")
+                                            .tooltip("Create a new custom category")
+                                            .tone(GridTone::Chrome)
+                                            .border(CellBorder::None)
+                                            .compact(true)
+                                            .on_click(move |_, window, cx| {
+                                                new_cat_action(
+                                                    SettingsAction::NewCategory,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }),
+                                    )
+                                    .when(!selected_cat.is_builtin, |el| {
+                                        el.child(
+                                            GridCellButton::new("settings-cat-del")
+                                                .icon(IconName::Trash)
+                                                .label("Delete")
+                                                .tooltip("Delete selected custom category")
+                                                .tone(GridTone::Danger)
                                                 .border(CellBorder::Start)
                                                 .compact(true)
-                                                .disabled(cat_disabled)
                                                 .on_click(move |_, window, cx| {
-                                                    new_cat_action(
-                                                        SettingsAction::NewCategory,
+                                                    del_cat_action(
+                                                        SettingsAction::DeleteSelectedCategory,
                                                         window,
                                                         cx,
                                                     );
                                                 }),
                                         )
-                                        .when(!selected_cat.is_builtin, |el| {
-                                            el.child(
-                                                GridCellButton::new("settings-cat-del")
-                                                    .icon(IconName::Trash)
-                                                    .label("Delete")
-                                                    .tooltip("Delete selected custom category")
-                                                    .tone(GridTone::Danger)
-                                                    .border(CellBorder::Start)
-                                                    .compact(true)
-                                                    .disabled(cat_disabled)
-                                                    .on_click(move |_, window, cx| {
-                                                        del_cat_action(
-                                                            SettingsAction::DeleteSelectedCategory,
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }),
-                                            )
-                                        })
-                                        .child(
-                                            GridCellButton::new("settings-cat-reset")
-                                                .icon(IconName::RotateCcw)
-                                                .tooltip("Restore default built-in categories")
-                                                .tone(GridTone::Chrome)
-                                                .border(CellBorder::Start)
-                                                .compact(true)
-                                                .disabled(cat_disabled)
-                                                .on_click(move |_, window, cx| {
-                                                    reset_cat_action(
-                                                        SettingsAction::ResetDefaultCategories,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }),
-                                        ),
-                                ),
-                        )
-                        // Full-Width Active Category Editor: unconstrained height so nothing clips
+                                    })
+                                    .child(
+                                        GridCellButton::new("settings-cat-reset")
+                                            .icon(IconName::RotateCcw)
+                                            .tooltip("Restore default built-in categories")
+                                            .tone(GridTone::Chrome)
+                                            .border(CellBorder::Start)
+                                            .compact(true)
+                                            .on_click(move |_, window, cx| {
+                                                reset_cat_action(
+                                                    SettingsAction::ResetDefaultCategories,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }),
+                                    ),
+                            )
+                            .into_any_element(),
+                    );
+
+                    let detail_row = div()
+                        .id("settings-cat-detail")
+                        .w_full()
+                        .px_4()
+                        .py_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2p5()
+                        .when(!is_general, |el| {
+                            el.child(compact_cat_field("Name", &state.cat_name_input))
+                                .child(compact_chip_field(
+                                    "settings-cat-ext-chip",
+                                    "File types",
+                                    committed_exts,
+                                    true,
+                                    &state.cat_extensions_input,
+                                    has_ext_draft,
+                                ))
+                                .child(compact_chip_field(
+                                    "settings-cat-pat-chip",
+                                    "Host / URL",
+                                    committed_pats,
+                                    false,
+                                    &state.cat_patterns_input,
+                                    has_pat_draft,
+                                ))
+                        })
+                        .when(is_general, |el| {
+                            el.child(
+                                div()
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(chrome_muted)
+                                    .child("Fallback for downloads that do not match another category."),
+                            )
+                        })
+                        .when(!active_conflicts.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .w_full()
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .bg(chrome_elevated)
+                                    .border_1()
+                                    .border_color(accent)
+                                    .font_family(mono.clone())
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(accent)
+                                    .child(format!(
+                                        "Shared extension(s): {}",
+                                        active_conflicts.join(", ")
+                                    )),
+                            )
+                        })
                         .child(
                             div()
-                                .id("settings-cat-detail")
                                 .w_full()
-                                .p_3()
                                 .flex()
                                 .flex_col()
-                                .gap_2()
-                                .when(!is_general, |el| {
-                                    el.child(compact_cat_field("Name", &state.cat_name_input))
-                                        .child(compact_chip_field(
-                                            "settings-cat-ext-chip",
-                                            "File types",
-                                            committed_exts,
-                                            true,
-                                            &state.cat_extensions_input,
-                                            has_ext_draft,
-                                        ))
-                                        .child(compact_chip_field(
-                                            "settings-cat-pat-chip",
-                                            "Host / URL",
-                                            committed_pats,
-                                            false,
-                                            &state.cat_patterns_input,
-                                            has_pat_draft,
-                                        ))
-                                })
-                                .when(is_general, |el| {
-                                    el.child(
-                                        div()
-                                            .w_full()
-                                            .px_3()
-                                            .py_2()
-                                            .bg(chrome_elevated)
-                                            .border_1()
-                                            .border_color(chrome_border)
-                                            .font_family(mono.clone())
-                                            .text_size(TYPE_MICRO)
-                                            .text_color(chrome_muted)
-                                            .child("Default fallback for downloads that do not match another category."),
-                                    )
-                                })
-                                .when(!active_conflicts.is_empty(), |el| {
-                                    el.child(
-                                        div()
-                                            .w_full()
-                                            .px_2p5()
-                                            .py_1p5()
-                                            .bg(chrome_elevated)
-                                            .border_1()
-                                            .border_color(accent)
-                                            .font_family(mono.clone())
-                                            .text_size(TYPE_MICRO)
-                                            .text_color(accent)
-                                            .child(format!(
-                                                "Shared extension(s): {}",
-                                                active_conflicts.join(", ")
-                                            )),
-                                    )
-                                })
+                                .gap_1()
                                 .child(
                                     div()
                                         .w_full()
                                         .flex()
-                                        .items_stretch()
+                                        .items_center()
+                                        .gap_3()
                                         .child(
-                                            div().flex_1().min_w_0().child(compact_cat_field(
-                                                "Folder",
-                                                &state.cat_dir_input,
-                                            )),
+                                            div()
+                                                .w(px(96.0))
+                                                .flex_shrink_0()
+                                                .text_size(TYPE_MICRO)
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(chrome_muted)
+                                                .child("Folder"),
                                         )
-                                        .when(selected_cat.output_dir.is_some(), |el| {
-                                            el.child(
-                                                div()
-                                                    .border_t_1()
-                                                    .border_b_1()
-                                                    .border_color(chrome_border)
-                                                    .flex()
-                                                    .items_stretch()
-                                                    .child(
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .h(px(30.0))
+                                                .bg(input_bg)
+                                                .border_1()
+                                                .border_color(chrome_border)
+                                                .flex()
+                                                .items_stretch()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .px_2p5()
+                                                        .flex()
+                                                        .items_center()
+                                                        .child(
+                                                            GridInputBox::new(&state.cat_dir_input)
+                                                                .framed(false),
+                                                        ),
+                                                )
+                                                .when(selected_cat.output_dir.is_some(), |el| {
+                                                    el.child(
                                                         GridCellButton::new("settings-cat-clear-dir")
                                                             .icon(IconName::X)
                                                             .tooltip("Reset to dynamic subfolder")
                                                             .tone(GridTone::Chrome)
                                                             .border(CellBorder::Start)
                                                             .compact(true)
-                                                            .disabled(cat_disabled)
                                                             .on_click(move |_, window, cx| {
                                                                 cat_clear_action(
                                                                     SettingsAction::ClearCategoryFolder,
@@ -2266,17 +2459,8 @@ where
                                                                     cx,
                                                                 );
                                                             }),
-                                                    ),
-                                            )
-                                        })
-                                        .child(
-                                            div()
-                                                .border_t_1()
-                                                .border_b_1()
-                                                .border_r_1()
-                                                .border_color(chrome_border)
-                                                .flex()
-                                                .items_stretch()
+                                                    )
+                                                })
                                                 .child(
                                                     GridCellButton::new("settings-cat-browse-dir")
                                                         .icon(IconName::FolderOpen)
@@ -2285,7 +2469,6 @@ where
                                                         .tone(GridTone::Chrome)
                                                         .border(CellBorder::Start)
                                                         .compact(true)
-                                                        .disabled(cat_disabled)
                                                         .on_click(move |_, window, cx| {
                                                             cat_browse_action(
                                                                 SettingsAction::BrowseCategoryFolder,
@@ -2298,62 +2481,103 @@ where
                                 )
                                 .child(
                                     div()
+                                        .pl(px(108.0))
                                         .font_family(mono.clone())
                                         .text_size(TYPE_MICRO)
                                         .text_color(chrome_muted)
                                         .truncate()
                                         .child(format!("Resolved: {resolved_cat_dir}")),
-                                )
-                                .child(
-                                    div()
-                                        .mt_1()
-                                        .border_t_1()
-                                        .border_color(chrome_border.opacity(0.6))
-                                        .child(toggle_row_dyn(
-                                            "settings-cat-remember-dir",
-                                            remember_title,
-                                            "Automatically update this category's folder when you pick a different one in Pre-Flight."
-                                                .to_string(),
-                                            selected_cat.remember_last_folder,
-                                            cat_disabled,
-                                            SettingsAction::ToggleCategoryRememberFolder,
-                                            cx,
-                                            on_action.clone(),
-                                        )),
                                 ),
-                        ),
-                ),
-                stacked_row(
-                    div()
-                        .w_full()
-                        .when(cat_disabled, |el| el.opacity(0.48))
-                        .flex()
-                        .flex_col()
-                        .gap_1p5()
-                        .child(
-                            GridKvRow::new(
-                                "Rule Tester",
-                                GridInputBox::new(&state.cat_rule_test_input)
-                                    .framed(false)
-                                    .disabled(cat_disabled),
+                        );
+
+                    cat_rows.push(if cx.reduce_motion() {
+                        detail_row.into_any_element()
+                    } else {
+                        detail_row
+                            .with_animation(
+                                SharedString::from(format!(
+                                    "settings-cat-detail-enter-{}",
+                                    selected_cat.id
+                                )),
+                                Animation::new(Duration::from_millis(140)),
+                                |el, delta| {
+                                    let ease = 1.0 - (1.0 - delta).powi(3);
+                                    el.opacity(0.7 + 0.3 * ease)
+                                },
                             )
-                            .label_width(160.0)
-                            .tone(GridTone::Chrome)
-                            .value_bg(input_bg),
-                        )
-                        .child(
-                            div()
-                                .font_family(mono)
-                                .text_size(TYPE_MICRO)
-                                .text_color(if test_query.is_empty() {
-                                    chrome_muted
-                                } else {
-                                    chrome_text
-                                })
-                                .child(test_preview),
-                        ),
-                ),
-            ],
+                            .into_any_element()
+                    });
+
+                    cat_rows.push(toggle_row_dyn(
+                        "settings-cat-remember-dir",
+                        remember_title,
+                        "Update this category's folder when changed in Pre-Flight.".to_string(),
+                        selected_cat.remember_last_folder,
+                        false,
+                        SettingsAction::ToggleCategoryRememberFolder,
+                        cx,
+                        on_action.clone(),
+                    ));
+
+                    cat_rows.push(
+                        div()
+                            .w_full()
+                            .px_4()
+                            .py_2p5()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .w(px(96.0))
+                                            .flex_shrink_0()
+                                            .text_size(TYPE_MICRO)
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(chrome_muted)
+                                            .child("Rule Tester"),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h(px(30.0))
+                                            .px_2p5()
+                                            .bg(input_bg)
+                                            .border_1()
+                                            .border_color(chrome_border)
+                                            .flex()
+                                            .items_center()
+                                            .child(
+                                                GridInputBox::new(&state.cat_rule_test_input)
+                                                    .framed(false),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .pl(px(108.0))
+                                    .font_family(mono)
+                                    .text_size(TYPE_MICRO)
+                                    .text_color(if matched_cat_id.is_some() {
+                                        success
+                                    } else if test_query.is_empty() {
+                                        chrome_muted
+                                    } else {
+                                        chrome_text
+                                    })
+                                    .child(test_preview),
+                            )
+                            .into_any_element(),
+                    );
+                }
+                cat_rows
+            },
             cx,
         ))
         .child(settings_section(
@@ -2361,7 +2585,7 @@ where
             vec![
                 setting_row(
                     "If Destination File Exists",
-                    "Choose what happens when a file with the same name is already in the folder.",
+                    "",
                     {
                         let act = on_action.clone();
                         SegmentedControl::new("settings-collision-policy")
@@ -2386,7 +2610,7 @@ where
                 ),
                 setting_row(
                     "Default Remove Action",
-                    "Choose what Delete or the Remove button does. Deleted files go to the Recycle Bin (Shift+Delete deletes permanently).",
+                    "Shift+Delete deletes permanently.",
                     {
                         let act = on_action.clone();
                         SegmentedControl::new("settings-delete-default")
@@ -2411,7 +2635,7 @@ where
                 ),
                 setting_row(
                     "Auto-Retry on Error",
-                    "Automatically retry failed downloads up to this many times (0–10) on temporary network errors.",
+                    "",
                     NumberInput::new(&state.auto_retry_input)
                         .id("settings-auto-retry")
                         .min(AUTO_RETRY_MIN)
@@ -2453,7 +2677,7 @@ where
     let proxy_act = on_action.clone();
     let mut proxy_rows = vec![setting_row(
         "Proxy Mode",
-        "Choose how Posthaze routes HTTP and HTTPS download traffic.",
+        "",
         Select::new(&state.proxy_mode_select)
             .id("settings-proxy-mode")
             .md()
@@ -2500,7 +2724,7 @@ where
                                 .gap_4()
                                 .child(setting_text(
                                     "Speed Limit",
-                                    "Limit total download speed across all active transfers (0 = unlimited).",
+                                    "Global cap across all downloads (0 = unlimited).",
                                     cx,
                                 ))
                                 .child(
@@ -2556,7 +2780,7 @@ where
                 ),
                 setting_row(
                     "Concurrent Downloads",
-                    "Maximum number of downloads that can run at the same time.",
+                    "",
                     NumberInput::new(&state.concurrent_input)
                         .id("settings-concurrent")
                         .min(CONCURRENT_MIN)
@@ -2729,7 +2953,7 @@ where
             vec![
                 setting_row(
                     "Table Row Density",
-                    "Adjust vertical spacing for rows in the Downloads table.",
+                    "",
                     {
                         let act = on_action.clone();
                         SegmentedControl::new("settings-table-density")
@@ -2754,7 +2978,7 @@ where
                 ),
                 setting_row(
                     "Visible Columns",
-                    "Choose which optional columns appear in the table (auto-hidden on narrow windows).",
+                    "Auto-hidden on narrow windows.",
                     {
                         let act = on_action.clone();
                         SegmentedControl::new("settings-visible-cols")
@@ -2784,7 +3008,7 @@ where
                 ),
                 setting_row(
                     "Interface Scale",
-                    "Adjust overall text and control sizing.",
+                    "",
                     {
                         let act = on_action.clone();
                         SegmentedControl::new("settings-zoom-scale")
@@ -2814,7 +3038,7 @@ where
                 toggle_row(
                     "ui-click-insp",
                     "Open Inspector on Row Click",
-                    "Expand the bottom segment inspector when you click a download.",
+                    "",
                     state.draft.ui_click_row_opens_inspector,
                     SettingsAction::ToggleClickOpensInspector,
                     cx,
@@ -2823,7 +3047,7 @@ where
                 toggle_row(
                     "ui-start-rail",
                     "Start with Sidebar Collapsed",
-                    "Launch with the left sidebar collapsed to an icon rail.",
+                    "",
                     state.draft.ui_start_sidebar_collapsed,
                     SettingsAction::ToggleStartSidebarCollapsed,
                     cx,
@@ -2832,7 +3056,7 @@ where
                 toggle_row(
                     "ui-titlebar-tel",
                     "Show Live Stats in Titlebar",
-                    "Display active download count and total speed in the window titlebar.",
+                    "",
                     state.draft.ui_show_titlebar_telemetry,
                     SettingsAction::ToggleTitlebarTelemetry,
                     cx,
@@ -2841,7 +3065,7 @@ where
                 toggle_row(
                     "ui-toolbar-labels",
                     "Show Toolbar Button Labels",
-                    "Show text labels next to toolbar icons.",
+                    "",
                     state.draft.ui_show_toolbar_labels,
                     SettingsAction::ToggleToolbarLabels,
                     cx,
@@ -2949,7 +3173,7 @@ where
     let mut hook_rows = vec![toggle_row(
         "cmd-enabled",
         "Run Program on Finish",
-        "Automatically run an antivirus scanner or script after each download completes.",
+        "",
         state.draft.completion_cmd_enabled,
         SettingsAction::ToggleCompletionCmd,
         cx,
@@ -2958,7 +3182,7 @@ where
     #[cfg(target_os = "windows")]
     hook_rows.push(setting_row(
         "Antivirus Preset",
-        "Fill Program Path and Arguments with Windows Defender defaults.",
+        "",
         GridBoxedButton::new("settings-defender-preset")
             .md()
             .icon(IconName::ShieldCheck)
@@ -3251,7 +3475,7 @@ where
             "Factory Reset",
             vec![setting_row(
                 "Restore Default Settings",
-                "Reset all preferences, proxy, notifications, and appearance to defaults. Your download queue and files will not be affected.",
+                "Your download queue and files will not be affected.",
                 GridBoxedButton::new("settings-reset-defaults")
                     .h(px(30.0))
                     .icon(IconName::RotateCcw)
@@ -3271,21 +3495,87 @@ where
         .child(settings_section(
             "About",
             vec![
-                setting_row(
-                    "Posthaze Download Manager",
-                    "Multi-connection HTTP/HTTPS download manager for desktop.",
-                    GridBadge::new(concat!("v", env!("CARGO_PKG_VERSION"))).tone(BadgeTone::Muted),
-                    cx,
-                ),
+                stacked_row({
+                    let palette = cx.chrono().palette;
+                    let chrome_text = palette.chrome_text.hsla();
+                    let chrome_muted = palette.chrome_muted.hsla();
+                    let socials = [
+                        ("settings-social-github", "GitHub", "https://github.com/prag-matic"),
+                        (
+                            "settings-social-linkedin",
+                            "LinkedIn",
+                            "https://www.linkedin.com/in/prageeth-perera/",
+                        ),
+                        (
+                            "settings-social-instagram",
+                            "Instagram",
+                            "https://www.instagram.com/pr4g_m4t1c/",
+                        ),
+                    ];
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2p5()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .text_size(TYPE_BODY)
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(chrome_text)
+                                                .child("Maintainer"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(TYPE_BODY)
+                                                .line_height(px(16.0))
+                                                .text_color(chrome_muted)
+                                                .child("Prageeth Navodya"),
+                                        ),
+                                )
+                                .child(GridBadge::new("prag-matic").tone(BadgeTone::Muted)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .children(socials.into_iter().map(|(id, label, url)| {
+                                    let act = on_action.clone();
+                                    GridBoxedButton::new(id)
+                                        .h(px(28.0))
+                                        .icon(IconName::ArrowUpRight)
+                                        .label(label)
+                                        .tooltip(url)
+                                        .tone(GridTone::Chrome)
+                                        .on_click(move |_, window, cx| {
+                                            act(
+                                                SettingsAction::OpenReleaseNotes(url.to_string()),
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                })),
+                        )
+                }),
                 setting_row(
                     "Source & License",
                     concat!("Open source under the ", env!("CARGO_PKG_LICENSE"), " License."),
                     GridBoxedButton::new("settings-about-github")
                         .h(px(30.0))
-                        .icon(IconName::Globe)
-                        .label("GitHub")
+                        .icon(IconName::ArrowUpRight)
+                        .label("Star on GitHub")
                         .tooltip("Open prag-matic/posthaze-download-manager on GitHub")
-                        .tone(GridTone::Chrome)
+                        .tone(GridTone::Primary)
                         .on_click(move |_, window, cx| {
                             act_github(
                                 SettingsAction::OpenReleaseNotes(
@@ -3324,6 +3614,7 @@ const COLLISION_POLICIES: [CollisionPolicy; 3] = [
     CollisionPolicy::Overwrite,
     CollisionPolicy::Ask,
 ];
+#[cfg(test)]
 const DOWNLOAD_WORKFLOWS: [DownloadWorkflow; 3] = [
     DownloadWorkflow::Preflight,
     DownloadWorkflow::AutoStart,

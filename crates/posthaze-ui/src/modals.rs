@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use chronophoto_ui::components::actions::GridCellButton;
 use chronophoto_ui::components::feedback::Spinner;
-use chronophoto_ui::components::forms::{GridCompactInputRow, GridInputBox};
+use chronophoto_ui::components::forms::{Checkbox, GridCompactInputRow, GridInputBox};
 use chronophoto_ui::components::indicators::{GridBadge, GridProgressTrack, GridStatusDot};
 use chronophoto_ui::components::layout::{
     GridKvRow, PaneBay, PaneBayTone, PanePlate, PanePlateTone,
@@ -165,7 +165,7 @@ pub(crate) enum FileOpModalState {
 }
 
 pub(crate) fn preflight_options_height(headers_expanded: bool) -> f32 {
-    if headers_expanded { 316.0 } else { 204.0 }
+    if headers_expanded { 344.0 } else { 232.0 }
 }
 
 pub(crate) fn preflight_headers_disclosure_title(header_count: usize) -> String {
@@ -1072,6 +1072,18 @@ pub(crate) fn render_preflight_card(
                             ),
                     )
                     .child(
+                        div()
+                            .py_1()
+                            .child(
+                                Checkbox::new("pf-progress-window")
+                                    .label("Open Download Progress Window on start")
+                                    .checked(open_progress_window)
+                                    .on_change(move |_, window, cx| {
+                                        on_toggle_progress_window(window, cx)
+                                    }),
+                            ),
+                    )
+                    .child(
                         Accordion::new("preflight-headers-accordion")
                             .mode(AccordionMode::Single)
                             .heading_level(4)
@@ -1132,23 +1144,6 @@ pub(crate) fn render_preflight_card(
                     div().bg(chrome_bg).child(
                         GridModalFooter::new()
                             .tone(GridTone::Chrome)
-                            .child(
-                                GridCellButton::new("pf-progress-window")
-                                    .icon(if open_progress_window {
-                                        IconName::Check
-                                    } else {
-                                        IconName::ArrowUpRight
-                                    })
-                                    .label("Progress Win")
-                                    .tooltip("Open dedicated Download Progress Window on start")
-                                    .tone(GridTone::Chrome)
-                                    .when(open_progress_window, |b| {
-                                        b.rest_fg(palette.accent.hsla())
-                                    })
-                                    .on_click(move |_, window, cx| {
-                                        on_toggle_progress_window(window, cx)
-                                    }),
-                            )
                             .child(
                                 GridCellButton::new("pf-cancel")
                                     .icon(IconName::X)
@@ -2275,8 +2270,8 @@ mod tests {
         let collapsed = preflight_options_height(false);
         let expanded = preflight_options_height(true);
         assert!(expanded > collapsed);
-        assert_eq!(collapsed, 204.0);
-        assert_eq!(expanded, 316.0);
+        assert_eq!(collapsed, 232.0);
+        assert_eq!(expanded, 344.0);
     }
 
     #[test]

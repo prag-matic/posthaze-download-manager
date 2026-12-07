@@ -56,7 +56,7 @@ impl AddUrlWindow {
         let active_palette = cx.chrono().palette;
         let fallback_theme = ui_theme;
 
-        let options = WindowOptions {
+        let mut options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_background: active_palette.backdrop.to_window_background(),
             focus: true,
@@ -69,6 +69,9 @@ impl AddUrlWindow {
             )),
             ..WindowTitleBar::window_options()
         };
+        if let Some(tb) = options.titlebar.as_mut() {
+            tb.title = Some("Add Download URL".into());
+        }
 
         let mut window_entity: Option<Entity<AddUrlWindow>> = None;
         let Ok((handle, _)) = gpui_kit::open_window(options, cx, |window, cx| {

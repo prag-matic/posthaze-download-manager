@@ -16,15 +16,16 @@ use chronophoto_ui::palette::ThemePalette;
 use chronophoto_ui::theme::ChronoAppExt;
 use chronophoto_ui::tokens::{TYPE_BODY, TYPE_HEADER, TYPE_MICRO};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Theme;
+use gpui_kit::component::{Icon, Theme};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use posthaze_engine::{DownloadId, DownloadState, SegmentProgress};
 
 use crate::motion::RowMotionSample;
 use crate::view_model::{
-    DownloadRowView, InspectorTab, SpeedHistory, format_bytes, format_duration_hms, format_eta,
-    format_speed, format_unix_timestamp_local, normalize_byte_map_segments, progress_bar_colors,
+    ByteMapSegment, DownloadRowView, InspectorTab, SpeedHistory, format_bytes, format_duration_hms,
+    format_eta, format_speed, format_unix_timestamp_local, normalize_byte_map_segments,
+    progress_bar_colors,
 };
 
 pub(crate) struct InspectorCallbacks<F1, F2, F3, F4> {
@@ -162,24 +163,23 @@ where
     let mono = Theme::global(cx).mono_font_family.clone();
 
     let on_toggle_collapse = callbacks.on_toggle_collapse;
-    let header = render_inspector_header(
-        selected,
-        collapsed,
-        &palette,
-        mono.clone(),
-        on_toggle_collapse,
-    );
-
-    if collapsed {
-        return div()
-            .size_full()
-            .flex()
-            .items_center()
-            .child(header)
-            .into_any_element();
-    }
+    let on_select_tab = callbacks.on_select_tab;
 
     let Some(row) = selected else {
+        let header = render_inspector_empty_header(
+            collapsed,
+            &palette,
+            mono.clone(),
+            on_toggle_collapse,
+        );
+        if collapsed {
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .child(header)
+                .into_any_element();
+        }
         return div()
             .size_full()
             .flex()
@@ -205,6 +205,30 @@ where
             .into_any_element();
     };
 
+    let tab_bar = Tabs::new("inspector-plate-tabs")
+        .variant(TabsVariant::Plate)
+        .sm()
+        .selected(active_tab)
+        .collapsible(!collapsed, move |_, window, cx| {
+            on_toggle_collapse(window, cx);
+        })
+        .item(TabItem::new(InspectorTab::Telemetry, "TELEMETRY"))
+        .item(TabItem::new(
+            InspectorTab::Segments,
+            inspector_segments_disclosure_title(segments.len()),
+        ))
+        .item(TabItem::new(InspectorTab::Ledger, "LEDGER"))
+        .on_change(move |tab, window, cx| on_select_tab(*tab, window, cx));
+
+    if collapsed {
+        return div()
+            .size_full()
+            .flex()
+            .items_center()
+            .child(div().w_full().child(tab_bar))
+            .into_any_element();
+    }
+
     let now_unix_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
@@ -218,19 +242,6 @@ where
 
     let id_restart = row.id.clone();
     let id_delete = row.id.clone();
-    let on_select_tab = callbacks.on_select_tab;
-
-    let tab_bar = Tabs::new("inspector-plate-tabs")
-        .variant(TabsVariant::Line)
-        .sm()
-        .selected(active_tab)
-        .item(TabItem::new(InspectorTab::Telemetry, "TELEMETRY"))
-        .item(TabItem::new(
-            InspectorTab::Segments,
-            inspector_segments_disclosure_title(segments.len()),
-        ))
-        .item(TabItem::new(InspectorTab::Ledger, "LEDGER"))
-        .on_change(move |tab, window, cx| on_select_tab(*tab, window, cx));
 
     let tab_body = match active_tab {
         InspectorTab::Telemetry => render_telemetry_tab(
@@ -251,20 +262,19 @@ where
         .flex()
         .flex_col()
         .overflow_hidden()
-        .child(header)
+        // Unified drawer header: Line Tabs + built-in collapse toggle
+        .child(div().w_full().flex_shrink_0().child(tab_bar))
         .child(
             div()
                 .flex_1()
                 .min_h_0()
                 .px_4()
-                .pt_1()
+                .pt_2()
                 .pb_2p5()
                 .flex()
                 .flex_col()
                 .gap_1p5()
                 .overflow_hidden()
-                // Hairline Tab Strip at the top of the inspector
-                .child(div().flex_shrink_0().child(tab_bar))
                 .when(row.state == DownloadState::Failed, |el| {
                     let diag = crate::errors::describe_error(
                         row.error_message.as_deref().unwrap_or(""),
@@ -322,8 +332,7 @@ where
         .into_any_element()
 }
 
-fn render_inspector_header<F>(
-    selected: Option<&DownloadRowView>,
+fn render_inspector_empty_header<F>(
     collapsed: bool,
     palette: &ThemePalette,
     mono: SharedString,
@@ -332,113 +341,57 @@ fn render_inspector_header<F>(
 where
     F: Fn(&mut Window, &mut App) + 'static,
 {
-    let chrome_elevated = palette.chrome_elevated.hsla();
-    let chrome_border = palette.chrome_border.hsla();
+    let plate_bg = palette.chrome_elevated.hsla().opacity(0.5);
+    let soft_border = palette.chrome_border.hsla().opacity(0.65);
+    let surface_hover = palette.surface_hover.hsla();
     let chrome_text = palette.chrome_text.hsla();
     let chrome_muted = palette.chrome_muted.hsla();
-
-    let mut center = div()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .px_3()
-        .flex()
-        .items_center()
-        .gap_2()
-        .overflow_hidden();
-
-    if let Some(row) = selected {
-        let cp_ratio = (row.checkpoint_ratio() * 100.0).clamp(0.0, 100.0);
-        center = center.child(
-            div()
-                .text_size(TYPE_BODY)
-                .line_height(px(18.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(chrome_text)
-                .truncate()
-                .child(row.filename.clone()),
-        );
-
-        if collapsed {
-            let speed_suffix = if row.state == DownloadState::Active && row.bytes_per_sec > 0 {
-                format!(
-                    " · {} · ETA {}",
-                    format_speed(row.bytes_per_sec),
-                    format_eta(row.eta_secs)
-                )
-            } else {
-                String::new()
-            };
-            center = center.child(
-                div()
-                    .flex_1()
-                    .font_family(mono.clone())
-                    .text_size(TYPE_MICRO)
-                    .text_color(chrome_muted)
-                    .truncate()
-                    .child(format!(
-                        "· {} ({cp_ratio:.1}%){speed_suffix}",
-                        format_bytes(row.checkpointed_bytes)
-                    )),
-            );
-        }
+    let toggle_icon = if collapsed {
+        IconName::ChevronDown
     } else {
-        center = center.child(
-            div()
-                .flex_1()
-                .font_family(mono.clone())
-                .text_size(TYPE_MICRO)
-                .text_color(chrome_muted)
-                .truncate()
-                .child("No download selected"),
-        );
-    }
-
-    let toggle_btn = if collapsed {
-        GridCellButton::new("inspector-expand")
-            .icon(IconName::PanelBottomOpen)
-            .label("Expand")
-            .tooltip("Expand Inspector")
-            .tone(GridTone::Chrome)
-            .border(CellBorder::Start)
-            .compact(true)
-            .on_click(move |_, window, cx| on_toggle_collapse(window, cx))
-    } else {
-        GridCellButton::new("inspector-collapse")
-            .icon(IconName::PanelBottomClose)
-            .label("Collapse")
-            .tooltip("Collapse Inspector")
-            .tone(GridTone::Chrome)
-            .border(CellBorder::Start)
-            .compact(true)
-            .on_click(move |_, window, cx| on_toggle_collapse(window, cx))
+        IconName::ChevronUp
     };
 
     div()
         .h(px(28.0))
         .w_full()
         .flex_shrink_0()
-        .when(!collapsed, |el| el.border_b_1().border_color(chrome_border))
+        .bg(plate_bg)
+        .when(!collapsed, |el| el.border_b_1().border_color(soft_border))
         .flex()
         .items_center()
         .justify_between()
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .h_full()
                 .px_3()
-                .bg(chrome_elevated)
-                .border_r_1()
-                .border_color(chrome_border)
                 .flex()
                 .items_center()
                 .font_family(mono)
-                .text_size(TYPE_HEADER)
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(TYPE_MICRO)
                 .text_color(chrome_muted)
-                .child("Inspector"),
+                .truncate()
+                .child("NO DOWNLOAD SELECTED"),
         )
-        .child(center)
-        .child(toggle_btn)
+        .child(
+            div()
+                .id("inspector-empty-collapse-toggle")
+                .w(px(28.0))
+                .h(px(28.0))
+                .flex_shrink_0()
+                .border_l_1()
+                .border_color(soft_border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(chrome_muted)
+                .cursor_pointer()
+                .hover(move |s| s.bg(surface_hover).text_color(chrome_text))
+                .on_click(move |_, window, cx| on_toggle_collapse(window, cx))
+                .child(Icon::new(toggle_icon).size(px(12.0))),
+        )
 }
 
 fn render_telemetry_tab(
@@ -827,6 +780,288 @@ fn compact_stat_row(
         )
 }
 
+#[derive(IntoElement)]
+pub(crate) struct ByteMapRuler {
+    track_id: &'static str,
+    normalized: Vec<ByteMapSegment>,
+    total_label: String,
+    cp_ratio: f32,
+    checkpointed_bytes: u64,
+    inflight_delta: u64,
+    state: DownloadState,
+    motion: RowMotionSample,
+    palette: ThemePalette,
+    mono: SharedString,
+}
+
+impl RenderOnce for ByteMapRuler {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let chrome_bg = self.palette.chrome_bg.hsla();
+        let chrome_border = self.palette.chrome_border.hsla();
+        let chrome_text = self.palette.chrome_text.hsla();
+        let chrome_muted = self.palette.chrome_muted.hsla();
+        let success = self.palette.success.hsla();
+        let bar_colors = progress_bar_colors(self.state, &self.palette);
+        let is_active = self.state == DownloadState::Active;
+        let is_completed = self.state == DownloadState::Completed;
+
+        let hover_state = window.use_keyed_state(
+            (ElementId::from(self.track_id), "hover-seg"),
+            cx,
+            |_, _| None::<usize>,
+        );
+        let hovered_idx = *hover_state.read(cx);
+        let hovered_seg = hovered_idx.and_then(|i| self.normalized.get(i)).cloned();
+
+        let major_tick = chrome_muted.opacity(0.65);
+        let medium_tick = chrome_border.opacity(0.8);
+        let minor_tick = chrome_border.opacity(0.45);
+        let baseline_col = chrome_border.opacity(0.5);
+
+        let track_id = self.track_id;
+        let has_hover = hovered_idx.is_some();
+
+        div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_end()
+                            .font_family(self.mono.clone())
+                            .text_size(TYPE_MICRO)
+                            .line_height(px(13.0))
+                            .text_color(chrome_muted)
+                            .child(div().flex_1().child("0 B"))
+                            .child(div().flex_1().child("25%"))
+                            .child(div().flex_1().child("50%"))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child("75%")
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .child(format!("100% · {}", self.total_label)),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div().h(px(6.0)).w_full().child(
+                            canvas(
+                                |_, _, _| {},
+                                move |bounds, _, window, _| {
+                                    let w = f32::from(bounds.size.width);
+                                    let h = f32::from(bounds.size.height);
+                                    if w <= 2.0 {
+                                        return;
+                                    }
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            point(bounds.origin.x, bounds.origin.y + px(h - 1.0)),
+                                            size(px(w), px(1.0)),
+                                        ),
+                                        baseline_col,
+                                    ));
+                                    for step in 0..=20 {
+                                        let ratio = step as f32 / 20.0;
+                                        let x = bounds.origin.x
+                                            + px((ratio * (w - 1.0)).round());
+                                        let (tick_h, col) = if step % 5 == 0 {
+                                            (h, major_tick)
+                                        } else if step % 2 == 0 {
+                                            (4.0, medium_tick)
+                                        } else {
+                                            (2.5, minor_tick)
+                                        };
+                                        window.paint_quad(fill(
+                                            Bounds::new(
+                                                point(x, bounds.origin.y + px(h - tick_h)),
+                                                size(px(1.0), px(tick_h)),
+                                            ),
+                                            col,
+                                        ));
+                                    }
+                                },
+                            )
+                            .size_full(),
+                        ),
+                    ),
+            )
+            .child(
+                GridProgressTrack::new(track_id)
+                    .height(px(20.0))
+                    .border_color(if self.motion.completion_flash > 0.05 {
+                        bar_colors
+                            .completion_flash
+                            .opacity(0.35 + 0.65 * self.motion.completion_flash)
+                    } else if self.motion.split_flash > 0.05 {
+                        bar_colors
+                            .split_flash
+                            .opacity(0.35 + 0.65 * self.motion.split_flash)
+                    } else {
+                        chrome_border
+                    })
+                    .children(self.normalized.into_iter().enumerate().map(|(idx, seg)| {
+                        let is_seg_hovered = hovered_idx == Some(idx);
+                        let hover_handle = hover_state.clone();
+                        let inflight_el = div()
+                            .h_full()
+                            .w(relative(seg.inflight_fill_ratio))
+                            .bg(bar_colors.inflight);
+                        div()
+                            .id((track_id, idx))
+                            .relative()
+                            .h_full()
+                            .w(relative(seg.width_ratio))
+                            .when(idx > 0, |el| {
+                                el.border_l_1().border_color(if self.motion.split_flash > 0.05 {
+                                    bar_colors.split_flash.opacity(self.motion.split_flash)
+                                } else {
+                                    chrome_bg
+                                })
+                            })
+                            .when(has_hover && !is_seg_hovered, |el| el.opacity(0.55))
+                            .when(is_seg_hovered, |el| {
+                                el.border_t_1()
+                                    .border_b_1()
+                                    .border_color(chrome_text.opacity(0.65))
+                            })
+                            .on_hover(move |hovered, window, cx| {
+                                hover_handle.update(cx, |cur, cx| {
+                                    let next = if *hovered {
+                                        Some(idx)
+                                    } else if *cur == Some(idx) {
+                                        None
+                                    } else {
+                                        *cur
+                                    };
+                                    if *cur != next {
+                                        *cur = next;
+                                        cx.notify();
+                                        window.refresh();
+                                    }
+                                });
+                            })
+                            .flex()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(seg.checkpoint_fill_ratio))
+                                    .bg(if seg.completed && is_completed {
+                                        success
+                                    } else {
+                                        bar_colors.checkpoint
+                                    }),
+                            )
+                            .child(if is_active && seg.inflight_fill_ratio > 0.0 {
+                                inflight_el
+                                    .with_animation(
+                                        SharedString::from(format!("insp-seg-inflight-{idx}")),
+                                        Animation::new(Duration::from_millis(1400))
+                                            .repeat()
+                                            .with_easing(pulsating_between(0.72, 1.0)),
+                                        |el, delta| el.opacity(delta),
+                                    )
+                                    .into_any_element()
+                            } else {
+                                inflight_el.into_any_element()
+                            })
+                    })),
+            )
+            .child(
+                div()
+                    .pt_0p5()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .font_family(self.mono)
+                    .text_size(TYPE_MICRO)
+                    .line_height(px(14.0))
+                    .text_color(chrome_muted)
+                    .child(if let Some(seg) = hovered_seg {
+                        let seg_pct = ((seg.checkpoint_fill_ratio + seg.inflight_fill_ratio) * 100.0)
+                            .clamp(0.0, 100.0);
+                        let range = match seg.end {
+                            Some(end) => format!("{} – {}", format_bytes(seg.start), format_bytes(end)),
+                            None => format!("{} – EOF", format_bytes(seg.start)),
+                        };
+                        let dot_col = if seg.completed && is_completed {
+                            success
+                        } else {
+                            bar_colors.checkpoint
+                        };
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(GridStatusDot::new(dot_col).size(7.0).round(false))
+                            .child(
+                                div()
+                                    .text_color(chrome_text)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(format!("SEG #{}", seg.id)),
+                            )
+                            .child(div().truncate().child(format!("· {range} · {seg_pct:.0}%")))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        GridStatusDot::new(bar_colors.checkpoint)
+                                            .size(7.0)
+                                            .round(false),
+                                    )
+                                    .child("Disk Checkpoint"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        GridStatusDot::new(bar_colors.inflight)
+                                            .size(7.0)
+                                            .round(false),
+                                    )
+                                    .child("In-Flight Cursor"),
+                            )
+                            .into_any_element()
+                    })
+                    .child(
+                        div().flex_shrink_0().text_color(chrome_text).child(format!(
+                            "{} ({:.1}%) · +{} in-flight",
+                            format_bytes(self.checkpointed_bytes),
+                            self.cp_ratio,
+                            format_bytes(self.inflight_delta),
+                        )),
+                    ),
+            )
+    }
+}
+
 pub(crate) fn render_byte_map_ruler(
     track_id: &'static str,
     row: &DownloadRowView,
@@ -834,12 +1069,7 @@ pub(crate) fn render_byte_map_ruler(
     motion: RowMotionSample,
     palette: &ThemePalette,
     mono: SharedString,
-) -> impl IntoElement {
-    let chrome_bg = palette.chrome_bg.hsla();
-    let chrome_border = palette.chrome_border.hsla();
-    let chrome_text = palette.chrome_text.hsla();
-    let chrome_muted = palette.chrome_muted.hsla();
-    let success = palette.success.hsla();
+) -> ByteMapRuler {
     let normalized = normalize_byte_map_segments(segments, row.total_bytes, row.state);
     let total_label = row
         .total_bytes
@@ -847,159 +1077,19 @@ pub(crate) fn render_byte_map_ruler(
         .unwrap_or_else(|| "STREAM".to_string());
     let cp_ratio = (row.checkpoint_ratio() * 100.0).clamp(0.0, 100.0);
     let inflight_delta = row.bytes_downloaded.saturating_sub(row.checkpointed_bytes);
-    let bar_colors = progress_bar_colors(row.state, palette);
 
-    div()
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .pb_1p5()
-        .border_b_1()
-        .border_color(chrome_border)
-        .child(
-            div()
-                .flex()
-                .items_end()
-                .font_family(mono.clone())
-                .text_size(TYPE_HEADER)
-                .line_height(px(14.0))
-                .text_color(chrome_muted)
-                .child(ruler_quarter_tick("0% (0 B)", false, chrome_border))
-                .child(ruler_quarter_tick(
-                    row.total_bytes
-                        .map(|t| format!("25% ({})", format_bytes(t / 4)))
-                        .unwrap_or_else(|| "25%".to_string()),
-                    true,
-                    chrome_border,
-                ))
-                .child(ruler_quarter_tick(
-                    row.total_bytes
-                        .map(|t| format!("50% ({})", format_bytes(t / 2)))
-                        .unwrap_or_else(|| "50%".to_string()),
-                    true,
-                    chrome_border,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .justify_between()
-                        .border_l_1()
-                        .border_color(chrome_border)
-                        .pl_1()
-                        .child(
-                            row.total_bytes
-                                .map(|t| format!("75% ({})", format_bytes((t * 3) / 4)))
-                                .unwrap_or_else(|| "75%".to_string()),
-                        )
-                        .child(format!("100% ({total_label})")),
-                ),
-        )
-        .child(
-            GridProgressTrack::new(track_id)
-                .height(px(18.0))
-                .border_color(if motion.completion_flash > 0.05 {
-                    bar_colors
-                        .completion_flash
-                        .opacity(0.35 + 0.65 * motion.completion_flash)
-                } else if motion.split_flash > 0.05 {
-                    bar_colors
-                        .split_flash
-                        .opacity(0.35 + 0.65 * motion.split_flash)
-                } else {
-                    chrome_border
-                })
-                .children(normalized.into_iter().enumerate().map(|(idx, seg)| {
-                    let is_active = row.state == DownloadState::Active;
-                    let inflight_el = div()
-                        .h_full()
-                        .w(relative(seg.inflight_fill_ratio))
-                        .bg(bar_colors.inflight);
-                    div()
-                        .h_full()
-                        .w(relative(seg.width_ratio))
-                        .when(idx > 0, |el| {
-                            el.border_l_1().border_color(if motion.split_flash > 0.05 {
-                                bar_colors.split_flash.opacity(motion.split_flash)
-                            } else {
-                                chrome_bg
-                            })
-                        })
-                        .flex()
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(seg.checkpoint_fill_ratio))
-                                .bg(if seg.completed && row.state == DownloadState::Completed {
-                                    success
-                                } else {
-                                    bar_colors.checkpoint
-                                }),
-                        )
-                        .child(if is_active && seg.inflight_fill_ratio > 0.0 {
-                            inflight_el
-                                .with_animation(
-                                    SharedString::from(format!("insp-seg-inflight-{idx}")),
-                                    Animation::new(Duration::from_millis(1400))
-                                        .repeat()
-                                        .with_easing(pulsating_between(0.72, 1.0)),
-                                    |el, delta| el.opacity(delta),
-                                )
-                                .into_any_element()
-                        } else {
-                            inflight_el.into_any_element()
-                        })
-                })),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .font_family(mono)
-                .text_size(TYPE_HEADER)
-                .line_height(px(14.0))
-                .text_color(chrome_muted)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_4()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .child(
-                                    GridStatusDot::new(bar_colors.checkpoint)
-                                        .size(8.0)
-                                        .round(false),
-                                )
-                                .child("Disk Checkpoint"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .child(
-                                    GridStatusDot::new(bar_colors.inflight)
-                                        .size(8.0)
-                                        .round(false),
-                                )
-                                .child("In-Flight Cursor"),
-                        ),
-                )
-                .child(
-                    div().text_color(chrome_text).child(format!(
-                        "Checkpoint: {} ({cp_ratio:.1}%) · In-Flight: +{}",
-                        format_bytes(row.checkpointed_bytes),
-                        format_bytes(inflight_delta),
-                    )),
-                ),
-        )
+    ByteMapRuler {
+        track_id,
+        normalized,
+        total_label,
+        cp_ratio,
+        checkpointed_bytes: row.checkpointed_bytes,
+        inflight_delta,
+        state: row.state,
+        motion,
+        palette: *palette,
+        mono,
+    }
 }
 
 fn render_segments_tab(
@@ -1016,14 +1106,18 @@ fn render_segments_tab(
     let success = palette.success.hsla();
     let accent = palette.accent.hsla();
 
-    let ruler = render_byte_map_ruler(
-        "inspector-progress",
-        row,
-        segments,
-        motion,
-        palette,
-        mono.clone(),
-    );
+    let ruler = div()
+        .pb_1p5()
+        .border_b_1()
+        .border_color(chrome_border)
+        .child(render_byte_map_ruler(
+            "inspector-progress",
+            row,
+            segments,
+            motion,
+            palette,
+            mono.clone(),
+        ));
 
     let body = if segments.is_empty() {
         div()
@@ -1299,18 +1393,6 @@ pub(crate) fn nice_speed_ceiling(peak: u64) -> u64 {
         }
     }
     peak
-}
-
-fn ruler_quarter_tick(
-    label: impl Into<SharedString>,
-    left_tick: bool,
-    border_col: Hsla,
-) -> impl IntoElement {
-    div()
-        .flex_1()
-        .when(left_tick, |el| el.border_l_1().border_color(border_col))
-        .pl_1()
-        .child(label.into())
 }
 
 #[cfg(test)]

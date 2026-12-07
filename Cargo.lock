@@ -966,7 +966,7 @@ dependencies = [
 [[package]]
 name = "chronophoto-ui"
 version = "0.2.0"
-source = "git+https://github.com/prag-matic/chronophoto-ui.git?tag=v0.2.0#935d42c3a3d5f175f57da1616dfec1c498f2c188"
+source = "git+https://github.com/prag-matic/chronophoto-ui.git?rev=d6fff17#d6fff17ee1aa87b6159cd038359a75aa8dd4a5a9"
 dependencies = [
  "gpui-kit",
  "raw-window-handle",
@@ -5708,7 +5708,7 @@ dependencies = [
 
 [[package]]
 name = "posthaze-cli"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "clap",
  "posthaze-engine",
@@ -5721,7 +5721,7 @@ dependencies = [
 
 [[package]]
 name = "posthaze-engine"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "blake3",
  "bytes",
@@ -5746,7 +5746,7 @@ dependencies = [
 
 [[package]]
 name = "posthaze-keytool"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -5755,7 +5755,7 @@ dependencies = [
 
 [[package]]
 name = "posthaze-ui"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64 0.22.1",
  "bytes",

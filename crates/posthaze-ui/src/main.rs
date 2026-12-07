@@ -134,7 +134,7 @@ fn main() {
                 cx,
             );
 
-            let window_options = WindowOptions {
+            let mut window_options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
                     size(px(1020.0), px(640.0)),
@@ -146,6 +146,9 @@ fn main() {
                 window_min_size: Some(size(px(1020.0), px(640.0))),
                 ..WindowTitleBar::window_options()
             };
+            if let Some(tb) = window_options.titlebar.as_mut() {
+                tb.title = Some("Posthaze Download Manager".into());
+            }
 
             let bridge_for_win = bridge.clone();
             let startup_settings = initial_settings.clone();
@@ -1129,12 +1132,33 @@ impl PosthazeApp {
         }
 
         let cascade_idx = self.progress_windows.remove_and_allocate(&id);
+        let row = self.queue.row_by_id(&id);
+        let init = progress_window::ProgressWindowInit {
+            initial_limit_kib: row.map_or(0, |r| r.speed_limit_kib),
+            close_on_complete: self.queue.settings.progress_window_close_on_complete,
+            initial_state: row.map(|r| r.state),
+            theme_selection: self.active_theme_selection(),
+        };
         self.load_segments_for(id.clone(), cx);
-        if let Some(handle) =
-            DownloadProgressWindow::open(id.clone(), cascade_idx, cx.entity().downgrade(), cx)
-        {
-            self.progress_windows.insert(id, handle);
-        }
+        // Defer window creation to the next foreground tick so `PosthazeApp` is
+        // not mutably borrowed if Win32 dispatches synchronous paint/focus
+        // events (e.g. `read_snapshot`) while opening the new window.
+        cx.spawn(async move |this, cx| {
+            cx.update(|cx| {
+                if let Some(handle) = DownloadProgressWindow::open(
+                    id.clone(),
+                    cascade_idx,
+                    init,
+                    this.clone(),
+                    cx,
+                ) {
+                    let _ = this.update(cx, |app, _| {
+                        app.progress_windows.insert(id, handle);
+                    });
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn remove_progress_window(&mut self, id: &DownloadId) {

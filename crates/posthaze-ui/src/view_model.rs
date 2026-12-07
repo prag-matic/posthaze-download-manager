@@ -231,6 +231,7 @@ impl FilterTab {
 pub enum SortColumn {
     State,
     Filename,
+    Size,
     Progress,
     Speed,
     CreatedAt,
@@ -784,6 +785,10 @@ fn compare_rows(
     let ord = match sort_col {
         SortColumn::State => a.state.as_str().cmp(b.state.as_str()),
         SortColumn::Filename => cmp_ascii_case_insensitive(&a.filename, &b.filename),
+        SortColumn::Size => a
+            .total_bytes
+            .unwrap_or(a.bytes_downloaded)
+            .cmp(&b.total_bytes.unwrap_or(b.bytes_downloaded)),
         SortColumn::Progress => a
             .total_ratio()
             .partial_cmp(&b.total_ratio())

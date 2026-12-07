@@ -90,7 +90,7 @@ impl PreflightWindow {
         let fallback_theme = settings.ui_theme.clone();
         let fallback_accent: Option<String> = None;
 
-        let options = WindowOptions {
+        let mut options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_background: active_palette.backdrop.to_window_background(),
             focus: true,
@@ -99,6 +99,9 @@ impl PreflightWindow {
             window_min_size: Some(size(px(420.0), px(190.0))),
             ..TitleBar::window_options()
         };
+        if let Some(tb) = options.titlebar.as_mut() {
+            tb.title = Some("Pre-Flight Download".into());
+        }
 
         if let Ok((handle, _)) = gpui_kit::open_window(options, cx, move |window, cx| {
             let entity = cx.new(|cx| {
