@@ -8,6 +8,7 @@ use tokio::sync::mpsc;
 use crate::view_model::format_bytes;
 
 /// Persistent Windows Application User Model ID shared with installed Start Menu shortcuts.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) const POSTHAZE_AUMID: &str = "Posthaze.DownloadManager";
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -123,7 +124,7 @@ pub(crate) fn format_folder_label(path: &Path) -> String {
         if full.len() <= 36 {
             full
         } else {
-            format!("...\\{name}")
+            format!("...{}{name}", std::path::MAIN_SEPARATOR)
         }
     } else {
         path.display().to_string()
@@ -228,6 +229,7 @@ pub(crate) fn update_up_to_date_toast() -> InAppToastSpec {
     }
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn escape_xml(input: &str) -> String {
     let mut escaped = String::with_capacity(input.len());
     for ch in input.chars() {
@@ -243,6 +245,7 @@ fn escape_xml(input: &str) -> String {
     escaped
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn toast_display_name(filename: &str) -> &str {
     if filename.trim().is_empty() {
         "Download"
@@ -251,6 +254,7 @@ fn toast_display_name(filename: &str) -> &str {
     }
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn format_transfer_detail(
     total_bytes: Option<u64>,
     folder_path: Option<&Path>,
@@ -268,6 +272,7 @@ fn format_transfer_detail(
     }
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn build_toast_parts(req: &ToastRequest) -> (String, ToastContext) {
     match req {
         ToastRequest::Queued {
@@ -668,18 +673,18 @@ fn run_linux_toast_loop(
             notif.action(key, label);
         }
 
-        if let Ok(handle) = notif.show() {
-            if !actions.is_empty() {
-                let tx = act_tx.clone();
-                std::thread::spawn(move || {
-                    handle.wait_for_action(|action_key| {
-                        if action_key != "__closed" {
-                            let act = resolve_toast_activation(action_key, &ctx);
-                            let _ = tx.send(act);
-                        }
-                    });
+        if let Ok(handle) = notif.show()
+            && !actions.is_empty()
+        {
+            let tx = act_tx.clone();
+            std::thread::spawn(move || {
+                handle.wait_for_action(|action_key| {
+                    if action_key != "__closed" {
+                        let act = resolve_toast_activation(action_key, &ctx);
+                        let _ = tx.send(act);
+                    }
                 });
-            }
+            });
         }
     }
 }

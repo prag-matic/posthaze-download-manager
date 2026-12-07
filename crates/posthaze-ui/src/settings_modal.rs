@@ -996,6 +996,7 @@ pub(crate) enum SettingsAction {
     AddCategoryPattern,
     RemoveCategoryPattern(String),
     ToggleCompletionCmd,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     ApplyDefenderPreset,
     ToggleNotifyAdded,
     ToggleNotifyStarted,

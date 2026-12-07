@@ -56,7 +56,7 @@ windows-sys = { version = "0.60", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ksni = "0.3"
+ksni = { version = "0.3", features = ["blocking"] }
 libc = "0.2"
 notify-rust = "4"
 

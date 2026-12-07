@@ -25,7 +25,7 @@ pub(crate) struct TrayHandle {
 /// Keeps the underlying Linux D-Bus StatusNotifierItem tray service alive.
 #[cfg(target_os = "linux")]
 pub(crate) struct TrayHandle {
-    handle: ksni::Handle<linux::PosthazeTray>,
+    handle: ksni::blocking::Handle<linux::PosthazeTray>,
     last_light_taskbar: bool,
 }
 
@@ -167,7 +167,7 @@ pub(crate) fn init_tray() -> Option<(TrayHandle, mpsc::UnboundedReceiver<TrayAct
 /// [`TrayHandle`] paired with an async receiver of [`TrayAction`]s.
 #[cfg(target_os = "linux")]
 pub(crate) fn init_tray() -> Option<(TrayHandle, mpsc::UnboundedReceiver<TrayAction>)> {
-    use ksni::TrayMethods as _;
+    use ksni::blocking::TrayMethods as _;
 
     let light_taskbar = crate::platform_hooks::system_uses_light_theme();
     let (tx, rx) = mpsc::unbounded_channel();

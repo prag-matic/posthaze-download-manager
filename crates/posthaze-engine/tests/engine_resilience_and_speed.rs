@@ -7,7 +7,9 @@ use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 
 use common::{MockResponse, parse_byte_range, spawn_mock_server, spawn_raw_server};
-use posthaze_engine::{DownloadEngine, DownloadRequest, EngineError, FailureKind};
+use posthaze_engine::{DownloadEngine, DownloadRequest, EngineError};
+#[cfg(windows)]
+use posthaze_engine::FailureKind;
 
 #[tokio::test]
 async fn honors_retry_after_on_429_and_recovers() {

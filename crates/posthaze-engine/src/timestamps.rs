@@ -49,6 +49,7 @@ pub(crate) fn apply_server_file_time(path: &Path, last_modified: &str) -> Result
     }
 
     let file = opts.open(path)?;
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut times = FileTimes::new().set_modified(ts);
     #[cfg(windows)]
     {

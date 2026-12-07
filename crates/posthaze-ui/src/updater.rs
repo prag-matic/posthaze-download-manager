@@ -207,15 +207,14 @@ pub(crate) fn parse_release(
             .assets
             .iter()
             .find(|a| a.name.ends_with("-linux-x64.tar.gz"));
-        if enforce_url_prefix {
-            if let Some(asset) = archive {
-                if !asset.browser_download_url.starts_with(ALLOWED_ASSET_PREFIX) {
-                    return Err(format!(
-                        "Untrusted release asset URL: {}",
-                        asset.browser_download_url
-                    ));
-                }
-            }
+        if enforce_url_prefix
+            && let Some(asset) = archive
+            && !asset.browser_download_url.starts_with(ALLOWED_ASSET_PREFIX)
+        {
+            return Err(format!(
+                "Untrusted release asset URL: {}",
+                asset.browser_download_url
+            ));
         }
         (
             archive
