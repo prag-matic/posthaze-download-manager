@@ -225,6 +225,7 @@ jobs:
             libwayland-dev \
             libvulkan-dev \
             libssl-dev \
+            libfontconfig1-dev \
             pkg-config \
             libdbus-1-dev \
             libxcb1-dev \
